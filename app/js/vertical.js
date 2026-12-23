@@ -28,15 +28,63 @@ const expiredOnly=it=>!!(it&&it.track&&DB.settings.blockExpired&&stockOf(it.id)>
 
 /* ---------- adding items to the ticket ---------- */
 function pushLine(line,it){
-  const plain=!it.weighed&&!line.rx&&!line.provider&&!line.note&&!line.serial;
-  const ex=plain&&R.cart.find(x=>x.itemId===it.id&&!x.note&&!x.rx&&!x.provider&&!x.serial&&!itemById(x.itemId).weighed);
+  const plain=!it.weighed&&!line.rx&&!line.provider&&!line.note&&!line.serial&&!(line.mods&&line.mods.length);
+  const ex=plain&&R.cart.find(x=>x.itemId===it.id&&!x.note&&!x.rx&&!x.provider&&!x.serial&&!itemById(x.itemId).weighed&&!(x.mods&&x.mods.length));
   if(ex)ex.qty=rq(ex.qty+line.qty);else R.cart.push(line);
+}
+function modifierDialog(it,line,cb){
+  const groups=(it.modifierGroupIds||[]).map(id=>byId(DB.modifierGroups,id)).filter(Boolean);
+  if(!groups.length){cb();return}
+  const sel={};
+  groups.forEach(g=>{
+    const defs=g.mods.filter(m=>m.isDefault);
+    sel[g.id]=g.max===1?( defs.length?defs[0].id:'' ):(defs.map(m=>m.id));
+  });
+  function modHtml(){
+    return groups.map(g=>{
+      const single=g.max===1;
+      const opts=g.mods.map(m=>{
+        const checked=single?(sel[g.id]===m.id):(sel[g.id]||[]).indexOf(m.id)>=0;
+        const pd=m.priceDelta>0?'<span style="color:var(--ok,#16a34a);font-size:.82em">+'+fmt(m.priceDelta)+'</span>':m.priceDelta<0?'<span style="color:var(--danger,#dc2626);font-size:.82em">'+fmt(m.priceDelta)+'</span>':'';
+        return '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1.5px solid '+(checked?'var(--brand,#124DF8)':'var(--border)')+';border-radius:8px;cursor:pointer;margin-bottom:6px;background:'+(checked?'rgba(18,77,248,.06)':'var(--bg)')+'">'+
+          '<input type="'+(single?'radio':'checkbox')+'" name="mg_'+g.id+'" value="'+esc(m.id)+'"'+(checked?' checked':'')+' style="width:16px;height:16px;cursor:pointer;accent-color:var(--brand,#124DF8)">'+
+          '<span style="flex:1;font-size:.9em">'+esc(m.name||'')+(m.nameAr?' <span class="muted">'+esc(m.nameAr)+'</span>':'')+'</span>'+pd+'</label>';
+      }).join('');
+      return '<div style="margin-bottom:14px"><div style="font-weight:600;font-size:.88em;margin-bottom:7px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)">'+esc(g.name)+(g.required?'<span style="color:var(--danger,#dc2626);margin-left:4px">*</span>':'')+'</div>'+opts+'</div>';
+    }).join('');
+  }
+  modal({title:dn(it),body:'<div id="modBody">'+modHtml()+'</div>',
+    onOpen:el=>{
+      el.addEventListener('change',e=>{
+        const inp=e.target.closest('input[name]'); if(!inp)return;
+        const gid=inp.name.replace('mg_',''), g=byId(groups,gid); if(!g)return;
+        if(g.max===1){sel[gid]=inp.value}
+        else{const cur=sel[gid]||[];if(inp.checked){if(cur.indexOf(inp.value)<0&&cur.length<g.max)cur.push(inp.value);else if(!inp.checked&&cur.length>=g.max){inp.checked=false;return}}else{const i=cur.indexOf(inp.value);if(i>=0)cur.splice(i,1)}sel[gid]=[...cur]}
+        el.querySelector('#modBody').innerHTML=modHtml();
+        el.querySelectorAll('input[type]').forEach(x=>{x.addEventListener('change',function(){el.dispatchEvent(new Event('change',{bubbles:false}))})});
+      });
+    },
+    actions:[{label:tr('Cancel')},{label:'Add to order',cls:'primary',fn:()=>{
+      for(const g of groups){
+        const cur=g.max===1?(sel[g.id]?[sel[g.id]]:[]):(sel[g.id]||[]);
+        if(g.required&&cur.length<Math.max(1,g.min||0)){toast('Please choose '+g.name,'err');return false}
+      }
+      const mods=[];let delta=0;
+      groups.forEach(g=>{
+        const cur=g.max===1?(sel[g.id]?[sel[g.id]]:[]):(sel[g.id]||[]);
+        cur.forEach(mid=>{const m=byId(g.mods,mid);if(m){mods.push({groupId:g.id,groupName:g.name,modId:m.id,name:m.name,priceDelta:m.priceDelta||0});delta+=m.priceDelta||0}});
+      });
+      line.mods=mods;
+      if(delta!==0||mods.length)line.price=r2(it.price+delta);
+      cb();
+    }}]});
 }
 function addItemFlow(it,presetQty){
   if(!it)return;
   if(stockLeft(it)<=0&&(!DB.settings.allowNegative||expiredOnly(it))){toast(it.name+(DB.settings.blockExpired&&stockOf(it.id)>0?' — only expired stock left':' is out of stock'),'err');return}
   const line={key:uid('l'),itemId:it.id,qty:presetQty||1,note:''}, steps=[];
   if(it.weighed&&!presetQty)steps.push(cb=>weightModal(it,null,w=>{line.qty=w;cb()}));
+  if((it.modifierGroupIds||[]).length)steps.push(cb=>modifierDialog(it,line,cb));
   if(it.rx&&bm('rx'))steps.push(cb=>rxModal(it,r=>{line.rx=r;cb()}));
   if(it.serial&&bm('serial'))steps.push(cb=>serialModal(it,line,cb));
   if(bm('provider')&&it.kind==='service'){ if(R.provider)line.provider=R.provider; else steps.push(cb=>providerModal(p=>{line.provider=p;R.provider=p;cb()})) }
@@ -82,7 +130,7 @@ function lineQtyUi(l){
   if(it&&it.weighed)return '<button type="button" class="lnk" data-act="r-weigh" data-id="'+l.key+'">⚖ '+rq(l.qty)+' '+esc(it.unit||'kg')+'</button>';
   return '<button type="button" class="q" data-act="r-dec" data-id="'+l.key+'" aria-label="Decrease">−</button><span class="qn">'+l.qty+'</span><button type="button" class="q" data-act="r-inc" data-id="'+l.key+'" aria-label="Increase">+</button>';
 }
-const lineMeta=l=>(l.rx?'<div class="muted sm">Rx '+esc(l.rx.no)+' · '+esc(l.rx.doctor)+(l.rx.controlled?' · <b>controlled</b>':'')+'</div>':'')+(l.provider?'<div class="muted sm">'+esc(providerName(l.provider))+' <button type="button" class="lnk" data-act="r-provider" data-id="'+l.key+'">change</button></div>':'');
+const lineMeta=l=>(l.mods&&l.mods.length?'<div class="muted sm">'+l.mods.map(m=>esc(m.name)+(m.priceDelta?(' '+(m.priceDelta>0?'+':'')+fmt(m.priceDelta)):'') ).join(' · ')+'</div>':'')+(l.rx?'<div class="muted sm">Rx '+esc(l.rx.no)+' · '+esc(l.rx.doctor)+(l.rx.controlled?' · <b>controlled</b>':'')+'</div>':'')+(l.provider?'<div class="muted sm">'+esc(providerName(l.provider))+' <button type="button" class="lnk" data-act="r-provider" data-id="'+l.key+'">change</button></div>':'');
 /* tiles: group size/colour variants into one tile for retail */
 function tilesHtml(items){
   const seen={}, out=[];
@@ -92,7 +140,9 @@ function tilesHtml(items){
       out.push('<button type="button" class="tile'+(left<=0?' out':'')+'" data-act="r-variants" data-id="'+esc(i.group)+'"'+(left<=0?' disabled':'')+'><span class="tn">'+esc(i.group)+'</span><span class="tp">'+pr+'</span><span class="ts">'+vs.length+' options</span></button>');
       return}
     const left=stockLeft(i), out_=left<=0&&(!DB.settings.allowNegative||expiredOnly(i));
-    out.push('<button type="button" class="tile'+(out_?' out':'')+'" data-act="r-add" data-id="'+i.id+'"'+(out_?' disabled':'')+'><span class="tn">'+esc(dn(i))+'</span><span class="tp">'+fmt(i.price)+(i.weighed?' / '+esc(i.unit||'kg'):'')+'</span>'+
+    const dietBadges=bm('kitchen')?[i.halal?'🟢 Halal':null,i.vegan?'🌿':null,i.vegetarian?'🥦':null,i.glutenFree?'GF':null,i.spicy?'🌶':null].filter(Boolean).join(' '):'';
+    out.push('<button type="button" class="tile'+(out_?' out':'')+'" data-act="r-add" data-id="'+i.id+'"'+(out_?' disabled':'')+'>'+(i.image?'<span class="ti" style="background-image:url('+esc(i.image)+')"></span>':'')+'<span class="tn">'+esc(dn(i))+'</span><span class="tp">'+fmt(i.price)+(i.weighed?' / '+esc(i.unit||'kg'):'')+'</span>'+
+      (dietBadges?'<span class="ts" style="font-size:.68em">'+dietBadges+'</span>':'')+
       (i.track&&left<=i.reorder&&left>0?'<span class="ts">'+rq(left)+' '+tr('left')+'</span>':'')+(out_?'<span class="ts bad">'+tr('Out of stock')+'</span>':'')+(i.rx&&bm('rx')?'<span class="ts">Rx</span>':'')+'</button>');
   });
   return out.join('')||'<div class="empty">No items match.</div>';
@@ -181,6 +231,15 @@ function itemExtraFields(it){
   if(bm('variants'))h+=field('Group (e.g. T-Shirt)','group',it.group||'',{max:60})+field('Variant (size / colour)','variant',it.variant||'',{max:30});
   if(bm('provider'))h+=select('Type','kind',[['product','Product'],['service','Service']],it.kind||'product');
   if(bm('serial'))h+=field('Tyre size (e.g. 205/55R16)','size',it.size||'',{max:20})+field('Brand','brand',it.brand||'',{max:30})+field('Warranty (months)','warrantyMonths',it.warrantyMonths||0,{type:'number',min:0,max:120});
+  if(bm('kitchen')){
+    const ks=DB.kitchens||[];
+    if(ks.length)h+=select('Kitchen Station (KOT routing)','kitchenId',[['','— Any kitchen —']].concat(ks.map(k=>[k.id,k.name])),it.kitchenId||'');
+    h+='<div style="grid-column:1/-1;margin-top:4px;padding-top:10px;border-top:1px solid var(--border)"><b style="font-size:.82em;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Nutritional & Dietary Info</b></div>';
+    h+=field('Calories (kcal per serving)','calories',it.calories||'',{type:'number',min:0,placeholder:'e.g. 350'})+field('Allergens / notes','allergens',it.allergens||'',{max:200,placeholder:'e.g. Contains gluten, dairy'});
+    h+='<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px">'+
+      check('Halal certified','halal',it.halal)+check('Vegan','vegan',it.vegan)+check('Vegetarian','vegetarian',it.vegetarian)+check('Gluten-free','glutenFree',it.glutenFree)+check('Dairy-free','dairyFree',it.dairyFree)+check('Spicy 🌶','spicy',it.spicy)+
+      '</div>';
+  }
   return h;
 }
 function itemExtraChecks(it){
@@ -191,6 +250,10 @@ function itemExtra(d){
   if(d.warrantyMonths!==undefined)o.warrantyMonths=Math.max(0,Math.round(num(d.warrantyMonths)));
   ['size','brand'].forEach(k=>{if(d[k]!==undefined)o[k]=String(d[k]).trim()});
   if(o.kind==='service'){o.track=false}
+  if(d.kitchenId!==undefined)o.kitchenId=d.kitchenId||undefined;
+  if(d.calories!==undefined)o.calories=d.calories===''?undefined:Math.max(0,Math.round(num(d.calories)));
+  if(d.allergens!==undefined)o.allergens=(d.allergens||'').trim()||undefined;
+  ['halal','vegan','vegetarian','glutenFree','dairyFree','spicy'].forEach(k=>{if(k in d)o[k]=!!d[k]});
   return o;
 }
 function guestExtraFields(c){
