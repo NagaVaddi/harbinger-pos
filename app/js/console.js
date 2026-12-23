@@ -30,7 +30,7 @@ function vCatalog(tab){
   if(tab==='categories'){
     const rows=DB.categories;
     body='<div class="bar">'+btn('+ Add category','cat-edit')+'</div>'+tbl([{h:'Category',r:r=>esc(r.name)},{h:'Arabic name',r:r=>esc(r.nameAr||'—')},{h:'Items',cls:'r',r:r=>DB.items.filter(i=>i.categoryId===r.id).length},
-      ...(bm('kitchen')?[{h:'KOT Printer',r:r=>r.kotPrinter?'Printer '+r.kotPrinter:'<span class="muted">—</span>'}]:[]),
+      ...(bm('kitchen')?[{h:'Kitchen',r:r=>{const k=byId(DB.kitchens||[],r.kitchenId);return k?esc(k.name):'<span class="muted">—</span>'}},{h:'KOT Printer',r:r=>r.kotPrinter?'Printer '+r.kotPrinter:'<span class="muted">—</span>'}]:[]),
       {h:'',cls:'r',r:r=>btn('Edit','cat-edit',r.id)+' '+btn('Delete','cat-del',r.id,'danger')}],rows,'No categories.');
   }else{
     const cf=UIS.q.catf||'all';
@@ -41,10 +41,31 @@ function vCatalog(tab){
       tbl([{h:'Item',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},{h:'SKU / barcode',r:r=>esc(r.sku)+'<br><span class="muted sm">'+esc(r.barcode||'')+'</span>'},
         {h:'Pack size',r:r=>esc(r.size||(r.unit&&r.weighed?'per '+r.unit:'—'))},{h:'Category',r:r=>esc(catName(r.categoryId))},{h:'Price',cls:'r',r:r=>fmt(r.price)},{h:'Cost',cls:'r',r:r=>fmt(r.cost)},
         {h:'Margin',cls:'r',r:r=>r.price>0?Math.round((r.price-r.cost)/r.price*100)+'%':'—'},{h:'Stock',cls:'r',r:r=>r.track?stockOf(r.id):'—'},
+        ...(bm('kitchen')&&(DB.kitchens||[]).length?[{h:'Kitchen',r:r=>{const k=byId(DB.kitchens||[],r.kitchenId);return k?esc(k.name):'<span class="muted">—</span>'}}]:[]),
         {h:'Status',r:r=>badge(r.active?'Active':'Archived',r.active?'ok':'')},
         {h:'',cls:'r',r:r=>btn('Edit','item-edit',r.id)+' '+btn('Copy','item-dup',r.id)+' '+btn(r.active?'Archive':'Restore','item-toggle',r.id)}],rows,'No items match.')+pg.html;
   }
-  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',[['items','Items'],['categories','Categories']],tab)+body;
+  if(tab==='modifiers'){
+    const rows=DB.modifierGroups||[];
+    body='<div class="bar">'+btn('+ Add modifier group','mg-edit')+'</div>'+
+      tbl([{h:'Group name',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},
+        {h:'Required',r:r=>r.required?badge('Required','ok'):badge('Optional','')},
+        {h:'Select',r:r=>(r.min||0)+' – '+(r.max||1)},
+        {h:'Options',cls:'r',r:r=>(r.mods||[]).length},
+        {h:'',cls:'r',r:r=>btn('Edit','mg-edit',r.id)+' '+btn('Delete','mg-del',r.id,'danger')}],rows,'No modifier groups yet.');
+  }
+  if(tab==='combos'){
+    const rows=DB.combos||[];
+    body='<div class="bar"><p class="muted sm">Meal deals bundle multiple items into one price. At the register, customers pick one option per slot.</p><span class="sp"></span>'+btn('+ Add combo','combo-edit',null,'primary')+'</div>'+
+      tbl([{h:'Name',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},
+        {h:'Price',cls:'r',r:r=>fmt(r.price)},
+        {h:'Slots',cls:'r',r:r=>(r.slots||[]).length},
+        {h:'Status',r:r=>badge(r.active?'Active':'Off',r.active?'ok':'')},
+        {h:'',cls:'r',r:r=>btn('Edit','combo-edit',r.id)+' '+btn('Delete','combo-del',r.id,'danger')}],rows,'No combos yet.');
+  }
+  const catalogTabs=[['items','Items'],['categories','Categories'],['modifiers','Modifiers']];
+  if(bm('kitchen'))catalogTabs.push(['combos','Combos']);
+  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',catalogTabs,tab)+body;
 }
 C.catf=el=>{UIS.q.catf=el.value;render()};
 function itemForm(it){
@@ -67,7 +88,7 @@ function itemForm(it){
     '<div style="margin-top:16px">'+
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
     '<label style="font-size:.9em;font-weight:500;margin:0">Product Image</label>'+
-    '<span style="font-size:.78em;color:var(--accent,#3b82f6)">✨ Auto-fetched from Unsplash</span>'+
+    '<span style="font-size:.78em;color:var(--accent,#3b82f6)">✨ Auto-fetched image</span>'+
     '</div>'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
     '<div id="itemImgPreview" style="flex-shrink:0;width:80px;height:80px;border-radius:8px;border:1px dashed var(--border);background:var(--bg2,rgba(128,128,128,.08));display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;cursor:pointer" title="Click to upload or fetch image" data-act="item-upload-image">'+
@@ -75,10 +96,16 @@ function itemForm(it){
     '<div style="flex:1">'+
     '<input type="file" id="itemImgFile" accept="image/*" style="display:none">'+
     '<button type="button" class="btn ghost sm" data-act="item-upload-image" style="width:100%;margin-bottom:6px">&#x1F4C1; Upload from device</button>'+
-    '<button type="button" class="btn primary sm" data-act="item-fetch-image" data-diff="1" style="width:100%;margin-bottom:8px">&#x21BB; Get different image (Unsplash)</button>'+
+    '<button type="button" class="btn primary sm" data-act="item-fetch-image" data-diff="1" style="width:100%;margin-bottom:8px">&#x21BB; Get different image</button>'+
     '<label style="font-size:.82em;color:var(--muted);display:block;margin-bottom:4px">Or paste image URL</label>'+
     '<input name="image" type="url" placeholder="https://..." value="'+esc(it.image||'')+'" style="width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em;box-sizing:border-box" id="itemImgUrl">'+
-    '</div></div></div>';
+    '</div></div></div>'+
+    (DB.modifierGroups&&DB.modifierGroups.length?
+      '<div style="margin-top:16px"><div style="font-size:.9em;font-weight:500;margin-bottom:8px">Modifier Groups</div>'+
+      '<div style="display:flex;flex-direction:column;gap:6px">'+
+      DB.modifierGroups.map(g=>{const checked=(it.modifierGroupIds||[]).indexOf(g.id)>=0;return '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1.5px solid '+(checked?'var(--brand,#124DF8)':'var(--border)')+';border-radius:8px;cursor:pointer;background:'+(checked?'rgba(18,77,248,.06)':'var(--bg)')+'"><input type="checkbox" name="mgid_'+esc(g.id)+'" value="1"'+(checked?' checked':'')+' style="width:15px;height:15px;cursor:pointer;accent-color:var(--brand,#124DF8)"><span style="flex:1;font-size:.9em"><b>'+esc(g.name)+'</b>'+(g.nameAr?' <span class="muted">'+esc(g.nameAr)+'</span>':'')+' <span class="muted sm">'+(g.required?'required':'optional')+', pick '+(g.min||0)+'–'+(g.max||1)+'</span></span></label>';}).join('')+
+      '</div></div>'
+    :'<div style="margin-top:12px;font-size:.82em;color:var(--muted)">No modifier groups yet — <a class="lnk" data-act="mg-open">create one in the Modifiers tab</a></div>');
 }
 function saveItem(id,d){
   const name=d.name.trim(); if(!name){toast('Name is required','err');return false}
@@ -86,7 +113,8 @@ function saveItem(id,d){
   const sku=d.sku.trim()||('SKU'+String(DB.items.length+1).padStart(3,'0')), bc=d.barcode.trim();
   if(DB.items.some(x=>x.id!==id&&x.sku.toLowerCase()===sku.toLowerCase())){toast('SKU already exists','err');return false}
   if(bc&&DB.items.some(x=>x.id!==id&&x.barcode===bc)){toast('Barcode already exists','err');return false}
-  const rec={name:name,nameAr:d.nameAr.trim(),sku:sku,barcode:bc,categoryId:d.categoryId,price:price,cost:cost,tax:!!d.tax,track:!!d.track,reorder:Math.max(0,num(d.reorder)),active:!!d.active,supplierId:d.supplierId||'',leadDays:d.leadDays===''?2:Math.max(0,Math.round(num(d.leadDays))),image:(d.image||'').trim()||undefined};
+  const mgIds=(DB.modifierGroups||[]).filter(g=>d['mgid_'+g.id]==='1'||d['mgid_'+g.id]===true).map(g=>g.id);
+  const rec={name:name,nameAr:d.nameAr.trim(),sku:sku,barcode:bc,categoryId:d.categoryId,price:price,cost:cost,tax:!!d.tax,track:!!d.track,reorder:Math.max(0,num(d.reorder)),active:!!d.active,supplierId:d.supplierId||'',leadDays:d.leadDays===''?2:Math.max(0,Math.round(num(d.leadDays))),image:(d.image||'').trim()||undefined,modifierGroupIds:mgIds.length?mgIds:undefined};
   Object.assign(rec,itemExtra(d));
   if(id){Object.assign(itemById(id),rec);audit('item.update',name)}else{rec.id=uid('i');DB.items.push(rec);audit('item.create',name)}
   save();toast('Item saved');render();
@@ -105,7 +133,7 @@ A['item-edit']=d=>{
         clearTimeout(_imgT);
         _imgT=setTimeout(()=>{
           const q=nameIn.value.trim();if(!q)return;
-          const url='https://source.unsplash.com/featured/400x300/?'+encodeURIComponent(q);
+          const url='https://loremflickr.com/400/300/'+encodeURIComponent(q)+'?lock='+Date.now();
           if(imgIn)imgIn.value=url;
           const prev=$('#itemImgPreview',el);
           if(prev)prev.innerHTML='<img src="'+url+'" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display=\'none\'">';
@@ -188,12 +216,15 @@ A['item-import']=()=>{
 A['cat-edit']=d=>{
   const c=d.id?byId(DB.categories,d.id):null;
   const kp=DB.settings.kotPrinters||4;
+  const ks=DB.kitchens||[];
+  const kitchenSel=bm('kitchen')&&ks.length?select('Kitchen Station','kitchenId',[['','— Any kitchen —']].concat(ks.map(k=>[k.id,k.name])),c&&c.kitchenId||''):'';
   const printerSel=bm('kitchen')?'<span></span>'+select('KOT Printer','kotPrinter',[['','— None —']].concat(Array.from({length:kp},(_,i)=>[(i+1).toString(),'Printer '+(i+1)])),c&&c.kotPrinter?String(c.kotPrinter):''):'';
-  modal({title:c?'Edit category':'New category',body:'<div class="form2">'+field('Name','name',c&&c.name,{req:1,af:1})+field('Arabic name','nameAr',c&&c.nameAr)+printerSel+'</div>',
+  modal({title:c?'Edit category':'New category',body:'<div class="form2">'+field('Name','name',c&&c.name,{req:1,af:1})+field('Arabic name','nameAr',c&&c.nameAr)+kitchenSel+printerSel+'</div>',
     enter:el=>$('.btn.primary',el).click(),
     actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{const f=formData(el),n=f.name.trim();if(!n){toast('Name required','err');return false}
       const kotP=bm('kitchen')&&f.kotPrinter?parseInt(f.kotPrinter,10):undefined;
-      if(c){c.name=n;c.nameAr=f.nameAr.trim();if(bm('kitchen'))c.kotPrinter=kotP}else DB.categories.push({id:uid('c'),name:n,nameAr:f.nameAr.trim(),kotPrinter:kotP});save();render()}}]});
+      const kid=bm('kitchen')&&ks.length?f.kitchenId||undefined:undefined;
+      if(c){c.name=n;c.nameAr=f.nameAr.trim();if(bm('kitchen')){c.kotPrinter=kotP;c.kitchenId=kid}}else DB.categories.push({id:uid('c'),name:n,nameAr:f.nameAr.trim(),kotPrinter:kotP,kitchenId:kid});save();render()}}]});
 };
 A['cat-kot-save']=()=>{
   const sec=document.getElementById('catKotSection'); if(!sec)return;
@@ -204,6 +235,71 @@ A['cat-kot-save']=()=>{
 A['cat-del']=d=>{
   if(DB.items.some(i=>i.categoryId===d.id)){toast('Move or archive the items in this category first','err');return}
   confirmBox('Delete this category?',()=>{DB.categories=DB.categories.filter(c=>c.id!==d.id);save();render()},'Delete');
+};
+
+/* ================= Modifier Groups ================= */
+function mgForm(mg){
+  mg=mg||{required:false,min:1,max:1,mods:[]};
+  const modsHtml=(mg.mods||[]).map((m,i)=>'<div class="mg-mod-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">'+
+    '<input name="mod_name_'+i+'" placeholder="Option name" value="'+esc(m.name||'')+'" style="flex:2;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input name="mod_nameAr_'+i+'" placeholder="Arabic (opt)" value="'+esc(m.nameAr||'')+'" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input name="mod_price_'+i+'" type="number" step="0.01" placeholder="±Price" value="'+esc(m.priceDelta||0)+'" style="width:80px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input type="checkbox" name="mod_def_'+i+'" title="Default"'+(m.isDefault?' checked':'')+' style="width:16px;height:16px;cursor:pointer;accent-color:var(--brand,#124DF8)" title="Default selection">'+
+    '<button type="button" class="btn ghost sm" data-act="mg-rem-mod" data-idx="'+i+'">✕</button></div>').join('');
+  return '<div class="form2">'+field('Group name','name',mg.name,{req:1,af:1})+field('Arabic name (optional)','nameAr',mg.nameAr)+'</div>'+
+    '<div class="form2" style="margin-top:8px">'+
+    '<label>Min selections</label><input name="minSel" type="number" min="0" max="20" value="'+esc(mg.min||0)+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<label>Max selections</label><input name="maxSel" type="number" min="1" max="20" value="'+esc(mg.max||1)+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '</div>'+
+    '<div class="chks" style="margin:8px 0">'+check('Required (customer must choose)','required',mg.required)+'</div>'+
+    '<div style="font-size:.9em;font-weight:500;margin:12px 0 6px">Options <span class="muted sm">(check the box to mark as default)</span></div>'+
+    '<div id="mgModRows">'+modsHtml+'</div>'+
+    '<button type="button" class="btn ghost sm" data-act="mg-add-mod" style="margin-top:4px">+ Add option</button>';
+}
+A['mg-open']=()=>{closeModal();route('catalog/modifiers')};
+A['mg-edit']=d=>{
+  const id=d.id, mg=id?byId(DB.modifierGroups||[],id):null;
+  modal({title:mg?'Edit modifier group':'New modifier group',body:mgForm(mg),wide:false,
+    onOpen:el=>{
+      bindArabicAuto(el);
+      el.addEventListener('click',e=>{
+        const a=e.target.closest('[data-act]'); if(!a)return;
+        if(a.dataset.act==='mg-add-mod'){
+          const container=el.querySelector('#mgModRows');
+          const idx=container.querySelectorAll('.mg-mod-row').length;
+          const row=document.createElement('div');
+          row.className='mg-mod-row';row.style.cssText='display:flex;gap:6px;align-items:center;margin-bottom:6px';
+          row.innerHTML='<input name="mod_name_'+idx+'" placeholder="Option name" style="flex:2;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input name="mod_nameAr_'+idx+'" placeholder="Arabic (opt)" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input name="mod_price_'+idx+'" type="number" step="0.01" placeholder="±Price" value="0" style="width:80px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input type="checkbox" name="mod_def_'+idx+'" style="width:16px;height:16px;cursor:pointer;accent-color:var(--brand,#124DF8)" title="Default selection">'+
+            '<button type="button" class="btn ghost sm" data-act="mg-rem-mod" data-idx="'+idx+'">✕</button>';
+          container.appendChild(row);
+          row.querySelector('input').focus();
+        }
+        if(a.dataset.act==='mg-rem-mod'){a.closest('.mg-mod-row').remove()}
+      });
+    },
+    actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{
+      const d=formData(el);
+      const name=(d.name||'').trim(); if(!name){toast('Name is required','err');return false}
+      const rows=el.querySelectorAll('.mg-mod-row');
+      const mods=[];
+      rows.forEach((r,i)=>{
+        const n=(d['mod_name_'+i]||'').trim(); if(!n)return;
+        mods.push({id:uid('md'),name:n,nameAr:(d['mod_nameAr_'+i]||'').trim(),priceDelta:num(d['mod_price_'+i]||0),isDefault:!!(d['mod_def_'+i]==='1'||d['mod_def_'+i]===true||el.querySelector('[name="mod_def_'+i+'"]')&&el.querySelector('[name="mod_def_'+i+'"]').checked)});
+      });
+      const rec={name:name,nameAr:(d.nameAr||'').trim(),min:Math.max(0,Math.round(num(d.minSel||0))),max:Math.max(1,Math.round(num(d.maxSel||1))),required:!!(d.required==='1'||d.required===true||el.querySelector('[name="required"]')&&el.querySelector('[name="required"]').checked),mods:mods};
+      if(id){Object.assign(byId(DB.modifierGroups,id),rec);audit('mg.update',name)}
+      else{DB.modifierGroups=DB.modifierGroups||[];rec.id=uid('mg');DB.modifierGroups.push(rec);audit('mg.create',name)}
+      save();toast('Modifier group saved');render();
+    }}]});
+};
+A['mg-del']=d=>{
+  const mg=byId(DB.modifierGroups||[],d.id); if(!mg)return;
+  const using=DB.items.filter(i=>(i.modifierGroupIds||[]).indexOf(d.id)>=0).length;
+  if(using){toast(using+' item(s) use this group — remove it from those items first','err');return}
+  confirmBox('Delete modifier group "'+mg.name+'"?',()=>{DB.modifierGroups=DB.modifierGroups.filter(g=>g.id!==d.id);save();render()},'Delete');
 };
 
 /* ================= Stock Room ================= */
@@ -381,6 +477,65 @@ A['code-edit']=d=>{
 };
 A['code-del']=d=>confirmBox('Delete this code?',()=>{DB.codes=DB.codes.filter(c=>c.id!==d.id);save();render()},'Delete');
 
+/* ================= Combos ================= */
+function comboSlotEditor(slots){
+  let html='<div id="comboSlots">';
+  (slots||[{id:uid('sl'),name:'',items:[]}]).forEach((sl,i)=>{
+    html+='<div class="combo-slot" data-slot-idx="'+i+'" style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px">'+
+      '<div style="display:flex;gap:6px;margin-bottom:8px">'+
+      '<input class="slot-name" placeholder="Slot name (e.g. Burger)" value="'+esc(sl.name)+'" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+      '<button type="button" class="btn ghost sm" data-act="combo-slot-del" data-idx="'+i+'" title="Remove slot">✕</button></div>'+
+      '<label style="font-size:.8em;color:var(--muted);margin-bottom:4px;display:block">Items to choose from:</label>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:4px">'+
+      DB.items.filter(x=>x.active).map(it=>'<label style="font-size:.78em;padding:3px 7px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:'+(sl.items&&sl.items.includes(it.id)?'var(--brand)':'var(--bg2,var(--bg)')+'"><input type="checkbox" name="slotitem_'+i+'_'+it.id+'" value="'+esc(it.id)+'" '+(sl.items&&sl.items.includes(it.id)?'checked':'')+' style="margin-right:4px">'+esc(it.name)+'</label>').join('')+
+      '</div></div>';
+  });
+  return html+'</div>'+
+    '<button type="button" class="btn ghost sm" data-act="combo-slot-add" style="margin-top:4px">+ Add slot</button>';
+}
+A['combo-edit']=d=>{
+  let slotState=(d.id?byId(DB.combos,d.id):null);
+  const initSlots=slotState?JSON.parse(JSON.stringify(slotState.slots||[])):[{id:uid('sl'),name:'',items:[]}];
+  let currentSlots=initSlots;
+  const renderSlotEditor=()=>{
+    const el=$('#comboSlotsWrap');if(el)el.innerHTML=comboSlotEditor(currentSlots);
+  };
+  const c=d.id?byId(DB.combos,d.id):{active:true,price:0};
+  const bodyHtml='<div class="form2">'+field('Name','name',c.name,{req:1,af:1})+field('Arabic name (optional)','nameAr',c.nameAr)+
+    field('Combo price','price',c.price,{type:'number',step:'0.01',min:0})+
+    '<label>Description (optional)</label><input name="desc" value="'+esc(c.desc||'')+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '</div>'+check('Active','active',c.active||true)+
+    '<div style="margin-top:16px"><b style="font-size:.9em">Slots</b><p class="muted sm">Each slot = one choice the customer makes.</p><div id="comboSlotsWrap">'+comboSlotEditor(currentSlots)+'</div></div>';
+  modal({title:d.id?'Edit combo':'New combo',wide:true,body:bodyHtml,
+    onOpen:el=>{
+      el.addEventListener('click',ev=>{
+        const a=ev.target.closest('[data-act]');if(!a)return;
+        if(a.dataset.act==='combo-slot-add'){
+          currentSlots.push({id:uid('sl'),name:'',items:[]});renderSlotEditor();
+        }else if(a.dataset.act==='combo-slot-del'){
+          const idx=parseInt(a.dataset.idx);currentSlots.splice(idx,1);if(!currentSlots.length)currentSlots.push({id:uid('sl'),name:'',items:[]});renderSlotEditor();
+        }
+      });
+    },
+    actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{
+      const f=formData(el),pr=num(f.price);
+      if(!(f.name||'').trim()||pr<=0){toast('Name and a price above zero are required','err');return false}
+      /* read slots from DOM */
+      const wrap=$('#comboSlotsWrap');
+      const slotDivs=wrap?Array.from(wrap.querySelectorAll('.combo-slot')):[];
+      const slots=slotDivs.map((sd,i)=>{
+        const nm=sd.querySelector('.slot-name');
+        const checked=Array.from(sd.querySelectorAll('input[type=checkbox]:checked')).map(cb=>cb.value);
+        return {id:currentSlots[i]?currentSlots[i].id:uid('sl'),name:nm?nm.value.trim():'Slot '+(i+1),items:checked};
+      });
+      if(!slots.length||slots.every(s=>!s.items.length)){toast('Add at least one slot with items','err');return false}
+      const rec={name:f.name.trim(),nameAr:(f.nameAr||'').trim(),price:pr,desc:(f.desc||'').trim(),active:!!f.active,slots:slots};
+      if(d.id)Object.assign(c,rec);else DB.combos.push(Object.assign({id:uid('cmb'),created:now()},rec));
+      save();render();
+    }}]});
+};
+A['combo-del']=d=>confirmBox('Delete this combo?',()=>{DB.combos=DB.combos.filter(c=>c.id!==d.id);save();render()},'Delete');
+
 /* ================= Team ================= */
 function vTeamBase(){
   const roleBadge=r=>badge(roleLabel(r),r==='admin'?'warn':r==='manager'?'ok':'');
@@ -452,7 +607,11 @@ C.ordStatus=el=>{UIS.ordStatus=el.value;render()};
 A['orders-export']=()=>downloadCSV('orders',[['order','time','type','guest','cashier','subtotal','discount','vat','total','status','payments']].concat(DB.orders.map(o=>[o.no,new Date(o.ts).toISOString(),o.type,(byId(DB.customers,o.customerId)||{}).name||'',userName(o.userId),o.subtotal,o.discountTotal,o.vat,o.total,o.status,o.payments.map(p=>p.method+':'+p.amount).join(' ')])));
 A['order-view']=d=>{
   const o=byId(DB.orders,d.id), act=[];
-  if(o.status==='completed')act.push({label:'Refund…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-refund']({id:o.id});return false}});
+  act.push({label:'Reprint',cls:'ghost',keep:true,fn:()=>{printHtml(receiptHtml(o));return false}});
+  if(o.status==='completed'){
+    act.push({label:'Refund…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-refund']({id:o.id});return false}});
+    if(can('manager'))act.push({label:'Void items…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-item-void']({id:o.id});return false}});
+  }
   showReceipt(o,act);
 };
 A['order-refund']=d=>{
@@ -473,6 +632,23 @@ A['order-refund']=d=>{
         audit('order.refund','#'+o.no+' '+money(o.total)+' — '+f.reason.trim()+' (approved by '+appr.username+')');save();toast('Order refunded');render();
       }}]});
   });
+};
+
+A['order-item-void']=d=>{
+  const o=byId(DB.orders,d.id);
+  if(o.status!=='completed'){toast('Can only void items on completed orders','err');return}
+  const rows=o.lines.map((l,i)=>'<label class="check-row"><input type="checkbox" name="void_'+i+'" value="1"> '+esc(l.name)+(l.qty>1?' ×'+l.qty:'')+' — '+money((l.price!=null?l.price:((DB.items.find(x=>x.id===l.itemId)||{}).price||0))*l.qty)+'</label>').join('');
+  modal({title:'Void items on #'+o.no,body:'<p class="muted">Select items to void. This reduces the order total and cannot be undone.</p>'+rows+field('Reason (required)','reason','',{af:1}),
+    actions:[{label:'Cancel'},{label:'Void selected',cls:'danger',fn:el=>{
+      const f=formData(el); if(!f.reason||!f.reason.trim()){toast('Reason is required','err');return false}
+      const idxs=o.lines.map((_,i)=>f['void_'+i]==='1'?i:-1).filter(i=>i>=0);
+      if(!idxs.length){toast('Select at least one item','err');return false}
+      let voided=0;
+      idxs.forEach(i=>{const l=o.lines[i]; voided=r2(voided+(l.price!=null?l.price:((DB.items.find(x=>x.id===l.itemId)||{}).price||0))*l.qty); l.voided=true;l.voidReason=f.reason.trim();});
+      o.total=r2(o.total-voided); o.subtotal=r2(o.subtotal-voided);
+      o.voidedAt=now();o.voidedBy=ME.id;
+      audit('order.void-items','#'+o.no+' voided '+voided+' — '+f.reason.trim());save();toast('Items voided');render();
+    }}]});
 };
 
 /* ================= Reports ================= */
@@ -547,7 +723,7 @@ function vSettings(){
   const f=s.features||{};
   const flagRow=(key,label,desc)=>{const on=f[key]!==false;return '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--border)"><div><b style="font-size:.9em">'+esc(label)+'</b><p class="muted sm" style="margin:2px 0 0">'+esc(desc)+'</p></div><label style="flex-shrink:0;display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" class="feat-cb" id="feat_'+esc(key)+'" data-feat="'+esc(key)+'"'+(on?' checked':'')+' style="width:16px;height:16px;cursor:pointer" aria-label="'+esc(label)+'"></label></div>';};
   const FEAT_GROUPS=[
-    {g:'RESTAURANT',flags:[['kotPrinting','KOT Printing','Send kitchen order tickets to network printers on each new sale.'],['tableManagement','Table Management','Show dine-in table input and kitchen display screen in the register.']]},
+    {g:'RESTAURANT',flags:[['kotPrinting','KOT Printing','Send kitchen order tickets to network printers on each new sale.'],['tableManagement','Table Management','Show dine-in table input and kitchen display screen in the register.'],['orderVerification','Order Verification (QR + PIN)','Customer confirms their order by scanning a QR code and entering a 4-digit PIN before items go to the kitchen.']]},
     {g:'AI',flags:[['aiImageGen','AI Image Generation','Auto-fetch product images when adding items.'],['aiDemandForecast','AI Demand Forecast','Predict reorder needs using sales velocity.']]},
     {g:'HARDWARE',flags:[['barcodeGen','Barcode Generation','Print barcodes from the stock room using a connected label printer.']]},
     {g:'COMPLIANCE',flags:[['eInvoicing','E-Invoicing','Generate QR-code invoices for tax compliance (UAE/SA/Bahrain).'],['businessHours','Business Hours Control','Show an auto-close popup when the register exceeds its configured closing time.']]},
@@ -762,12 +938,12 @@ A['item-fetch-image']=d=>{
   const nameEl=$('#modal [name=name]')||$('[name=name]');
   const query=((nameEl&&nameEl.value)||'').trim();
   if(!query){toast('Enter a product name first','err');return}
-  const r=d.diff?('&r='+Date.now()):'';
-  const url='https://source.unsplash.com/featured/400x300/?'+encodeURIComponent(query)+r;
+  const lock=Date.now();
+  const url='https://loremflickr.com/400/300/'+encodeURIComponent(query)+'?lock='+lock;
   const inp=$('#itemImgUrl');if(inp)inp.value=url;
   const prev=$('#itemImgPreview');
   if(prev){prev.innerHTML='<img src="'+esc(url)+'" alt="Product image" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display=\'none\'">'}
-  toast('Image fetched from Unsplash');
+  toast('Image fetched');
 };
 A['biz-hours-save']=()=>{
   const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
