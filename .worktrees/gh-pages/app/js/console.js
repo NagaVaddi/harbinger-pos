@@ -507,7 +507,7 @@ A['combo-edit']=d=>{
     '</div>'+check('Active','active',c.active||true)+
     '<div style="margin-top:16px"><b style="font-size:.9em">Slots</b><p class="muted sm">Each slot = one choice the customer makes.</p><div id="comboSlotsWrap">'+comboSlotEditor(currentSlots)+'</div></div>';
   modal({title:d.id?'Edit combo':'New combo',wide:true,body:bodyHtml,
-    setup:el=>{
+    onOpen:el=>{
       el.addEventListener('click',ev=>{
         const a=ev.target.closest('[data-act]');if(!a)return;
         if(a.dataset.act==='combo-slot-add'){

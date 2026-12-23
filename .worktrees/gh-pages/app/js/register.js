@@ -118,7 +118,7 @@ A['r-add-combo']=d=>{
           '<span class="tn">'+esc(dn(it))+'</span>'+
           '</button>').join('')+
         '</div>',
-      setup:el=>{el.addEventListener('click',ev=>{
+      onOpen:el=>{el.addEventListener('click',ev=>{
         const a=ev.target.closest('[data-act="combo-slot-pick"]');if(!a)return;
         selections[slotIdx]=a.dataset.id;slotIdx++;closeModal();setTimeout(showSlot,100);
       })},
