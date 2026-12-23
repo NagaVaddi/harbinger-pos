@@ -211,9 +211,11 @@ function vPrintStation(){
   return '<div class="page-wrap">'+
     '<div class="pg-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
     '<h1>Print Station</h1>'+
+    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
+    '<button class="btn ghost sm" data-act="kslip-test">Test Slip</button>'+
     '<label style="display:flex;align-items:center;gap:8px;font-size:.9em;cursor:pointer">'+
     '<input type="checkbox" id="kot-auto" data-ch="kotAutoMode"'+(autoMode?' checked':'')+'>'+
-    '<span>Auto-print on order send</span></label></div>'+
+    '<span>Auto-print on order send</span></label></div></div>'+
     (autoMode?'<p class="muted sm" style="margin-bottom:12px">Slips print automatically when an order is sent. Set to Manual to hold them in the queue below.</p>':
       '<p class="muted sm" style="margin-bottom:12px">Manual mode — slips wait in the queue below until you press Print.</p>')+
 
@@ -272,6 +274,12 @@ C['kotAutoMode']=el=>{
   DB.settings.kotAutoMode=el.checked; save();
   toast(el.checked?'Auto-print enabled':'Manual mode — slips will queue here');
 };
+A['kslip-test']=()=>{
+  const testSlip={id:'test',orderNo:'TEST',orderTs:now(),table:'1',orderType:'dine-in',
+    kitchenId:(DB.kitchens&&DB.kitchens[0]&&DB.kitchens[0].id)||null,kotPrinter:null,round:1,
+    type:'normal',lines:[{name:'Test Item',qty:1,note:'Printer test'}]};
+  _printSlips([testSlip]);
+};
 
 /* ---- Kitchen Queue view (full-screen KDS for kitchen staff, slip-based) ---- */
 function _pinFromCode(code){
@@ -323,4 +331,74 @@ A['kslip-status']=d=>{
     UIS.ksReadyPulse=(UIS.ksReadyPulse||0)+1;
   }
   save();render();
+};
+
+/* ---- Waiter Live Board (Step 7 from Order Flow spec) ---- */
+/* Shows all active tables with per-kitchen-station status.
+   Beeps when any slip transitions to Ready since last render. */
+function vWaiterBoard(){
+  if(!bm('kitchen'))return '<div class="page-wrap"><p class="muted">Kitchen module not enabled.</p></div>';
+  const slips=(DB.kSlips||[]).filter(s=>s.status==='printed'&&s.type!=='cancel'&&s.kdsStatus!=='served');
+
+  /* Beep when new Ready slips have appeared since last render */
+  const prevReadyTs=UIS.wbReadyTs||0;
+  const newlyReady=slips.filter(s=>s.kdsStatus==='ready'&&(s.readyTs||0)>prevReadyTs);
+  if(newlyReady.length){
+    UIS.wbReadyTs=Math.max(...newlyReady.map(s=>s.readyTs||now()));
+    if(typeof beep==='function'&&!UIS.kmute)beep();
+  }
+
+  /* Auto-refresh every 10 s while this view is active */
+  clearTimeout(vWaiterBoard._t);
+  vWaiterBoard._t=setTimeout(()=>{if(location.hash==='#/waiter-board')render();},10000);
+
+  /* Group slips by table / order */
+  const groups={};
+  slips.forEach(s=>{
+    const key=s.table?'T:'+s.table:'O:'+s.orderNo;
+    if(!groups[key])groups[key]={label:s.table?'Table '+esc(s.table):'Order #'+esc(s.orderNo),slips:[],ts:s.orderTs};
+    groups[key].slips.push(s);
+    if(s.orderTs<groups[key].ts)groups[key].ts=s.orderTs;
+  });
+
+  const statusMeta={new:{label:'New',col:'#64748b'},accepted:{label:'Accepted',col:'#f59e0b'},preparing:{label:'Preparing...',col:'#3b82f6'},ready:{label:'🍽 Ready',col:'#16a34a'}};
+  const hasReady=slips.some(s=>s.kdsStatus==='ready');
+
+  const tableCards=Object.values(groups).sort((a,b)=>a.ts-b.ts).map(g=>{
+    const allReady=g.slips.every(s=>s.kdsStatus==='ready');
+    const anyReady=g.slips.some(s=>s.kdsStatus==='ready');
+    const mins=Math.floor((now()-g.ts)/60000);
+    const rows=g.slips.map(s=>{
+      const m=statusMeta[s.kdsStatus||'new']||statusMeta.new;
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)">'+
+        '<span style="font-size:13px">'+esc(_kitchenName(s.kitchenId))+'</span>'+
+        '<span style="font-size:12px;font-weight:600;color:'+m.col+'">'+m.label+'</span></div>';
+    }).join('');
+    const serveBtns=g.slips.filter(s=>s.kdsStatus==='ready').map(s=>
+      '<button class="btn primary sm" data-act="wb-serve" data-id="'+s.id+'" style="margin-right:4px;margin-top:6px">Served: '+esc(_kitchenName(s.kitchenId))+'</button>'
+    ).join('');
+    const borderStyle=allReady?'border-color:#16a34a':anyReady?'border-color:#f59e0b':'';
+    const bgStyle=allReady?'background:#f0fdf4':'';
+    return '<article style="border:1px solid var(--border);border-radius:10px;padding:12px;'+borderStyle+';'+bgStyle+'">'+
+      '<div style="display:flex;justify-content:space-between;margin-bottom:8px">'+
+      '<strong style="font-size:14px">'+g.label+'</strong>'+
+      '<span style="font-size:12px;color:#888">'+mins+'m · #'+esc(g.slips[0].orderNo)+'</span></div>'+
+      rows+
+      (serveBtns?'<div>'+serveBtns+'</div>':'')+'</article>';
+  }).join('')||'<div class="empty" style="padding:60px;text-align:center;color:#888;font-size:15px">No active kitchen orders.</div>';
+
+  return '<div class="reg kds"><header class="rh">'+
+    '<div class="rb"><svg class="mk" viewBox="0 0 144 127" aria-hidden="true"><use href="#mark"/></svg>'+
+    '<strong>Waiter Board</strong>'+
+    (hasReady?'<span style="color:#16a34a;font-weight:600;font-size:13px;padding:3px 10px;background:#dcfce7;border-radius:20px">🍽 Food Ready!</span>':'<span class="muted">'+slips.length+' slip'+(slips.length!==1?'s':'')+' active</span>')+'</div>'+
+    '<div class="ra">'+
+    '<button class="btn ghost sm" data-act="k-mute">'+(UIS.kmute?'🔇 Muted':'🔔 Sound')+'</button>'+
+    '<a href="#/kitchen-slips" class="btn ghost sm">Kitchen Queue</a>'+
+    '<button class="btn ghost sm" data-act="r-exit">'+(can('dashboard')?'Console':'Sign out')+'</button></div></header>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:16px">'+tableCards+'</div></div>';
+}
+A['wb-serve']=d=>{
+  const s=byId(DB.kSlips||[],d.id);if(!s)return;
+  s.kdsStatus='served';s.servedTs=now();
+  save();render();toast('Marked as served');
 };
