@@ -99,7 +99,7 @@ function save(){
   catch(e){ if(typeof toast==='function')toast('Could not save: browser storage is full or blocked.','err') }
   cloudSave(DB);
 }
-function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNegative=true;DB.settings.sellAlways=1} DB.counts=DB.counts||[]; DB.drivers=DB.drivers||[]; DB.jobs=DB.jobs||[]; DB.warranty=DB.warranty||[]; DB.breakdowns=DB.breakdowns||[]; DB.providers=DB.providers||[]; DB.rxLog=DB.rxLog||[]; DB.suppliers=DB.suppliers||[]; DB.pos=DB.pos||[]; DB.held=DB.held||[]; DB.audit=DB.audit||[]; DB.vouchers=DB.vouchers||[]; DB.seq=DB.seq||{order:0,po:0}; if(DB.seq.job==null)DB.seq.job=0;
+function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNegative=true;DB.settings.sellAlways=1} DB.counts=DB.counts||[]; DB.drivers=DB.drivers||[]; DB.jobs=DB.jobs||[]; DB.warranty=DB.warranty||[]; DB.breakdowns=DB.breakdowns||[]; DB.providers=DB.providers||[]; DB.rxLog=DB.rxLog||[]; DB.suppliers=DB.suppliers||[]; DB.pos=DB.pos||[]; DB.held=DB.held||[]; DB.audit=DB.audit||[]; DB.vouchers=DB.vouchers||[]; DB.seq=DB.seq||{order:0,po:0}; if(DB.seq.job==null)DB.seq.job=0; if(DB.seq.tab==null)DB.seq.tab=0;
   if(DB.settings.blockExpired===undefined)DB.settings.blockExpired=true;
   if(!DB.settings.businessType)DB.settings.businessType='restaurant';
   if(typeof ensureAccounts==='function')ensureAccounts();
@@ -126,7 +126,7 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   if(DB.settings.features.eInvoicing===undefined)DB.settings.features.eInvoicing=true;
   if(DB.settings.features.shiftManagement===undefined)DB.settings.features.shiftManagement=true;
   DB.kitchens=DB.kitchens||[];
-  DB.kSlips=DB.kSlips||[];
+  DB.kSlips=DB.kSlips||[]; DB.tabs=DB.tabs||[];
   DB.tables=DB.tables||[];
 }
 function audit(action,detail){

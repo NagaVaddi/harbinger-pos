@@ -1,9 +1,9 @@
 'use strict';
 /* Harbinger Register — the point-of-sale screen. */
 
-const R={cat:'all',q:'',cart:[],type:'takeaway',table:'',customerId:null,code:null,manual:null,redeem:0,sessionId:null};
+const R={cat:'all',q:'',cart:[],type:'takeaway',table:'',customerId:null,code:null,manual:null,redeem:0,sessionId:null,_tabId:null};
 const VOUCHER_LIMIT=100; // cashiers need a manager PIN above this
-function regReset(){R.provider='';R.cart=[];R.type='takeaway';R.table='';R.customerId=null;R.code=null;R.manual=null;R.redeem=0;R.marginOk=false;R.jobId=null;R.vehicle=null;R.driverId=null}
+function regReset(){R.provider='';R.cart=[];R.type='takeaway';R.table='';R.customerId=null;R.code=null;R.manual=null;R.redeem=0;R.marginOk=false;R.jobId=null;R.vehicle=null;R.driverId=null;R._tabId=null}
 /* Profit guard: live margin on the ticket, ex-VAT, against item cost */
 const minMargin=()=>DB.settings.minMarginPct!=null?DB.settings.minMarginPct:15;
 function ticketMargin(T){
@@ -42,7 +42,7 @@ function vRegister(){
   const canPay=R.cart.length>0;
   return '<div class="reg">'+
   '<header class="rh"><div class="rb"><svg class="mk" viewBox="0 0 144 127" aria-hidden="true"><use href="#mark"/></svg><strong>'+tr('Harbinger Register')+'</strong><span class="muted">'+esc(ct.name)+' · '+esc(ME.name)+'</span></div>'+
-  '<div class="ra">'+(bm('scanFirst')?'<button type="button" class="btn ghost sm" data-act="r-browse">'+(R.browse?tr('Scan items'):tr('Browse items'))+'</button>':'')+(bm('online')?'<button type="button" class="btn ghost sm" data-act="go-online">'+tr('Online')+' ('+newOnlineCount()+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-held">'+tr('Held')+' ('+DB.held.length+')</button><button type="button" class="btn ghost sm" data-act="r-orders">'+tr('Orders')+'</button><button type="button" class="btn ghost sm" data-act="r-voucher">'+tr('Cash in/out')+'</button>'+
+  '<div class="ra">'+(bm('scanFirst')?'<button type="button" class="btn ghost sm" data-act="r-browse">'+(R.browse?tr('Scan items'):tr('Browse items'))+'</button>':'')+(bm('online')?'<button type="button" class="btn ghost sm" data-act="go-online">'+tr('Online')+' ('+newOnlineCount()+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-held">'+tr('Held')+' ('+DB.held.length+')</button>'+(bm('kitchen')?'<button type="button" class="btn ghost sm" data-act="r-tables">'+tr('Tables')+' ('+(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing').length+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-orders">'+tr('Orders')+'</button><button type="button" class="btn ghost sm" data-act="r-voucher">'+tr('Cash in/out')+'</button>'+
   '<button type="button" class="btn ghost sm" data-act="r-close">'+tr('Close register')+'</button><button type="button" class="btn ghost sm" data-act="lang-toggle" aria-label="Language">'+(LANG==='ar'?'EN':'ع')+'</button><button type="button" class="btn ghost sm" data-act="r-exit">'+(can('dashboard')?tr('Console'):tr('Sign out'))+'</button></div></header>'+
   '<div class="rbody"><section class="rl"><div class="rs"><input id="rq" type="search" placeholder="'+esc(tr('Search item or scan barcode  (F2)'))+'" value="'+esc(R.q)+'" data-in="rq" autocomplete="off" aria-label="Search items or scan barcode"></div>'+
   '<div class="chips" role="tablist" aria-label="Categories">'+chips+'</div><div class="tiles" role="list">'+tiles+'</div></section>'+
@@ -58,7 +58,8 @@ function vRegister(){
   '<div class="acts"><button type="button" class="btn ghost sm" data-act="'+(R.code?'r-code-x':'r-code')+'">'+(R.code?tr('Remove code'):tr('Promo code'))+'</button><button type="button" class="btn ghost sm" data-act="r-disc">'+tr('Discount')+'</button>'+
   (cu&&cu.points>0?'<button type="button" class="btn ghost sm" data-act="r-pts">'+tr('Points')+'</button>':'')+
   '<button type="button" class="btn ghost sm" data-act="r-hold"'+(canPay?'':' disabled')+'>'+tr('Hold')+'</button><button type="button" class="btn ghost sm" data-act="r-clear"'+(canPay?'':' disabled')+'>'+tr('Clear')+'</button></div>'+
-  '<button type="button" class="pay" data-act="r-pay"'+(canPay?'':' disabled')+'>'+tr('Pay')+' '+esc(DB.settings.currency)+' '+fmt(T.total)+' <kbd>F9</kbd></button></aside></div></div>';
+  (bm('kitchen')&&R.type==='dine-in'?'<button type="button" class="btn block" data-act="r-send"'+(canPay&&R.table?'':' disabled')+' style="margin:8px 0 2px;background:var(--accent);color:#fff;border-color:var(--accent);border-radius:8px;padding:12px;width:100%">↑ '+tr('Send to Kitchen')+'</button>':'')+
+  '<button type="button" class="pay" data-act="r-pay"'+(canPay?'':' disabled')+'>'+(R._tabId?tr('Bill Table')+' '+esc(R.table)+' · ':tr('Pay')+' ')+esc(DB.settings.currency)+' '+fmt(T.total)+' <kbd>F9</kbd></button></aside></div></div>';
 }
 function vOpenRegister(){
   const cards=DB.counters.filter(c=>c.active).map(c=>{
@@ -173,6 +174,50 @@ A['r-recall']=d=>{
 };
 A['r-held-del']=d=>{DB.held=DB.held.filter(x=>x.id!==d.id);save();A['r-held']()};
 
+/* ---------- open tables / running tabs ---------- */
+A['r-send']=()=>{
+  if(!R.cart.length){toast(tr('Add items first'),'err');return}
+  if(!R.table){toast('Enter table number first','err');return}
+  const sess=curSession();if(!sess){toast('Register not open','err');return}
+  let tab=(DB.tabs||[]).find(t=>t.ref===R.table&&t.counterId===sess.counterId&&t.status==='open');
+  const roundLines=R.cart.map(l=>{const it=itemById(l.itemId);return{itemId:l.itemId,name:it?it.name:l.name||'?',qty:l.qty,note:l.note||'',price:l.price}});
+  const roundNo=tab?tab.rounds.length+1:1;
+  const round={id:uid('tr'),ts:now(),no:roundNo,lines:roundLines,slipIds:[]};
+  if(!tab){DB.seq.tab=(DB.seq.tab||0)+1;tab={id:uid('tb'),ref:R.table,no:'T-'+String(DB.seq.tab).padStart(3,'0'),openedAt:now(),openedBy:ME.id,counterId:sess.counterId,customerId:R.customerId||null,status:'open',rounds:[]};DB.tabs.push(tab)}
+  tab.rounds.push(round);
+  if(typeof triggerRoundSlips==='function')triggerRoundSlips(tab,round);
+  R.cart=[];R.code=null;R.manual=null;R.redeem=0;
+  audit('tab.send','Table '+R.table+' round '+roundNo);save();
+  toast('Round '+roundNo+' sent — Table '+R.table);render();
+};
+A['r-tables']=()=>{
+  const tabs=(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing');
+  const body=tabs.length?tbl([
+    {h:'Table',r:t=>'<b>'+esc(t.ref)+'</b>'+( t.status==='billing'?'<span class="count" style="background:var(--warn);margin-left:6px">billing</span>':'')},
+    {h:'Rounds',cls:'r',r:t=>t.rounds.length},
+    {h:'Items',cls:'r',r:t=>t.rounds.reduce((a,r)=>a+r.lines.reduce((b,l)=>b+l.qty,0),0)},
+    {h:'Opened',r:t=>fmtDT(t.openedAt)},
+    {h:'',cls:'r',r:t=>'<button class="btn primary sm" data-act="r-bill-tab" data-id="'+t.id+'">Bill</button> <button class="btn ghost sm bad" data-act="r-cancel-tab" data-id="'+t.id+'">Cancel</button>'}
+  ],tabs):'<div class="empty">No open tables.</div>';
+  modal({title:'Open Tables',wide:true,body:body,actions:[{label:'Close'}]});
+};
+A['r-bill-tab']=d=>{
+  const tab=byId(DB.tabs||[],d.id);if(!tab)return;
+  if(R.cart.length){toast('Hold or clear current ticket first','err');return}
+  const cartMap={};
+  tab.rounds.forEach(round=>round.lines.forEach(l=>{const k=l.itemId+'|'+(l.note||'');if(cartMap[k])cartMap[k].qty+=l.qty;else cartMap[k]={key:uid('l'),itemId:l.itemId,qty:l.qty,note:l.note||'',price:l.price||undefined}}));
+  R.cart=Object.values(cartMap);R.type='dine-in';R.table=tab.ref;R.customerId=tab.customerId||null;R._tabId=tab.id;
+  tab.status='billing';save();closeModal();render();toast('Table '+tab.ref+' loaded — ready to bill');
+};
+A['r-cancel-tab']=d=>{
+  const tab=byId(DB.tabs||[],d.id);if(!tab)return;
+  confirmBox('Cancel table '+tab.ref+'? CANCELLED slips will print for all kitchens.',()=>{
+    tab.status='cancelled';tab.cancelledAt=now();tab.cancelledBy=ME.id;
+    if(typeof cancelTabSlips==='function')cancelTabSlips(tab);
+    audit('tab.cancel','Table '+tab.ref);save();closeModal();render();toast('Table '+tab.ref+' cancelled');
+  },'Cancel table');
+};
+
 /* ---------- payment ---------- */
 let P=null;
 function paidSum(){return r2(P.payments.reduce((a,p)=>a+p.amount,0))}
@@ -245,7 +290,9 @@ function finalizeOrder(S,sess,payments,change,extra){
 }
 function completeSale(payments,change){
   const sess=curSession(); if(!sess){toast("Register is not open","err");return}
+  const tabId=R._tabId;
   const order=finalizeOrder(R,sess,payments,change); if(!order)return;
+  if(tabId){const t=byId(DB.tabs||[],tabId);if(t){t.status='paid';t.paidOrderId=order.id}}
   regReset();render();
   showReceipt(order,[{label:"New order",cls:"primary"}]);
 }

@@ -55,13 +55,29 @@ function _printSlips(slips){
   printHtml(html);
 }
 
+/* ---- kitchen routing (pause fallback) ---- */
+function _routeKitchen(kitchenId){
+  if(!kitchenId)return null;
+  const ks=DB.kitchens||[];
+  const target=byId(ks,kitchenId);
+  if(!target||!target.paused)return kitchenId;
+  // find least-loaded active kitchen (by slips in last 20 min)
+  const cutoff=now()-20*60000;
+  const load=k=>(DB.kSlips||[]).filter(s=>s.kitchenId===k.id&&s.orderTs>=cutoff).length;
+  const active=ks.filter(k=>k.id!==kitchenId&&!k.paused&&k.active!==false);
+  if(!active.length)return kitchenId; // no alternative, keep original
+  active.sort((a,b)=>load(a)-load(b));
+  return active[0].id;
+}
+
 /* ---- slip creation ---- */
 function makeKitchenSlips(order,round,type){
   const ks=DB.kitchens||[];
   const groups={};
   order.lines.forEach(l=>{
     const it=itemById(l.itemId);
-    const kid=(it&&it.kitchenId)||'__default';
+    const rawKid=(it&&it.kitchenId)||'__default';
+    const kid=rawKid==='__default'?'__default':(_routeKitchen(rawKid)||rawKid);
     if(!groups[kid])groups[kid]=[];
     groups[kid].push({name:l.name,qty:l.qty,note:l.note||''});
   });
@@ -83,15 +99,54 @@ function makeKitchenSlips(order,round,type){
 function triggerKitchenSlips(order){
   if(!bm('kitchen'))return;
   if(DB.settings.features&&DB.settings.features.kotPrinting===false)return;
+  // skip if this is a tab billing — slips were already printed per round
+  if((DB.tabs||[]).some(t=>t.status==='billing'&&t.ref===order.table&&t.rounds.length))return;
   const slips=makeKitchenSlips(order,1,'normal');
   if(!slips.length)return;
   if(DB.settings.kotAutoMode!==false){
-    // auto mode: print immediately, mark as printed
     const ts=now();
     slips.forEach(s=>{s.status='printed';s.printedAt=ts});
-    setTimeout(()=>_printSlips(slips),350); // slight delay so receipt modal appears first
+    setTimeout(()=>_printSlips(slips),350);
   }
   // manual mode: slips stay as 'pending' in queue
+}
+
+/* Called from r-send (register.js) for each round of a dine-in tab */
+function triggerRoundSlips(tab,round){
+  if(!bm('kitchen'))return;
+  if(DB.settings.features&&DB.settings.features.kotPrinting===false)return;
+  const orderLike={no:tab.no+(round.no>1?'-R'+round.no:''),ts:round.ts,table:tab.ref,type:'dine-in',lines:round.lines};
+  const slips=makeKitchenSlips(orderLike,round.no,round.no>1?'round2':'normal');
+  if(slips.length){
+    round.slipIds=slips.map(s=>s.id);
+    if(DB.settings.kotAutoMode!==false){
+      const ts=now();
+      slips.forEach(s=>{s.status='printed';s.printedAt=ts});
+      setTimeout(()=>_printSlips(slips),100);
+    }
+  }
+}
+
+/* Called from r-cancel-tab (register.js) — sends CANCELLED slips for all kitchens that received slips */
+function cancelTabSlips(tab){
+  if(!bm('kitchen'))return;
+  const tabSlips=(DB.kSlips||[]).filter(s=>
+    (s.orderNo===tab.no||s.orderNo.startsWith(tab.no+'-R'))&&
+    s.type!=='cancel'&&s.status==='printed'
+  );
+  const kidsSeen=[...new Set(tabSlips.map(s=>s.kitchenId))];
+  const cancelSlips=kidsSeen.map(kid=>{
+    const lines=tabSlips.filter(s=>s.kitchenId===kid).flatMap(s=>s.lines);
+    const slip={id:uid('ks'),orderNo:tab.no,orderTs:now(),table:tab.ref,orderType:'dine-in',
+      kitchenId:kid,round:0,type:'cancel',lines,status:'pending',printedAt:null};
+    DB.kSlips.push(slip);
+    return slip;
+  });
+  if(cancelSlips.length&&DB.settings.kotAutoMode!==false){
+    const ts=now();
+    cancelSlips.forEach(s=>{s.status='printed';s.printedAt=ts});
+    setTimeout(()=>_printSlips(cancelSlips),100);
+  }
 }
 
 /* ---- Print Station view ---- */
@@ -121,6 +176,22 @@ function vPrintStation(){
   ).join(''):
     '<tr><td colspan="5" class="empty" style="padding:14px 10px">None yet.</td></tr>';
 
+  const kitchenControls=(DB.kitchens||[]).length?
+    '<section class="card mt">'+
+    '<h2 style="margin-bottom:10px">Kitchens</h2>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
+    (DB.kitchens||[]).map(k=>
+      '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;border-left:4px solid '+esc(k.color||'#888')+'">'+
+      '<span style="font-weight:600">'+esc(k.name)+'</span>'+
+      (k.paused?
+        '<span style="color:var(--warn);font-size:12px">Paused</span>'+
+        '<button class="btn primary sm" data-act="kitchen-resume" data-id="'+k.id+'">Resume</button>':
+        '<span style="color:var(--ok,#16a34a);font-size:12px">Active</span>'+
+        '<button class="btn ghost sm" data-act="kitchen-pause" data-id="'+k.id+'">Pause</button>'
+      )+'</div>'
+    ).join('')+
+    '</div></section>':'';
+
   return '<div class="page-wrap">'+
     '<div class="pg-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
     '<h1>Print Station</h1>'+
@@ -141,7 +212,8 @@ function vPrintStation(){
     '<section class="card mt">'+
     '<h2>Recently printed</h2>'+
     '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Kitchen</th><th>Table / Type</th><th>Printed</th><th></th></tr></thead>'+
-    '<tbody>'+recentRows+'</tbody></table></div></section></div>';
+    '<tbody>'+recentRows+'</tbody></table></div></section>'+
+    kitchenControls+'</div>';
 }
 
 /* ---- action handlers ---- */
@@ -170,6 +242,14 @@ A['kslip-reprint']=d=>{
   _printSlips([reprint]);
 };
 A['go-print-station']=()=>{location.hash='#/print-station'};
+A['kitchen-pause']=d=>{
+  const k=byId(DB.kitchens||[],d.id);if(!k)return;
+  k.paused=true;save();render();toast(k.name+' paused — items will route to other kitchens');
+};
+A['kitchen-resume']=d=>{
+  const k=byId(DB.kitchens||[],d.id);if(!k)return;
+  k.paused=false;save();render();toast(k.name+' resumed');
+};
 
 /* ---- change handler ---- */
 C['kotAutoMode']=el=>{
