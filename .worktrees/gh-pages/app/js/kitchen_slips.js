@@ -264,7 +264,7 @@ function _pinFromCode(code){
 }
 function vKitchenSlips(){
   if(!bm('kitchen'))return '<div class="page-wrap"><p class="muted">Kitchen module not enabled.</p></div>';
-  const slips=(DB.kSlips||[]).filter(s=>s.status==='printed'&&s.type!=='cancel').sort((a,b)=>a.orderTs-b.orderTs);
+  const slips=(DB.kSlips||[]).filter(s=>s.status==='printed'&&s.type!=='cancel'&&s.kdsStatus!=='served').sort((a,b)=>a.orderTs-b.orderTs);
   const kFilt=UIS.ksKitchen||'all';
   const kitchens=DB.kitchens||[];
   const filterBar=kitchens.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 16px 4px">'+

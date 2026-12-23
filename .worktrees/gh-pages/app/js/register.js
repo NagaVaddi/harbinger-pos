@@ -233,16 +233,36 @@ A['r-send']=()=>{
 };
 A['r-tables']=()=>{
   const tabs=(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing');
-  const readyForTab=t=>(DB.kSlips||[]).filter(s=>s.kdsStatus==='ready'&&s.status==='printed'&&s.type!=='cancel'&&(s.orderNo===t.no||s.orderNo.startsWith(t.no+'-R'))).length;
+  const tabSlips=t=>(DB.kSlips||[]).filter(s=>s.status==='printed'&&s.type!=='cancel'&&(s.orderNo===t.no||s.orderNo.startsWith(t.no+'-R')));
+  const readyForTab=t=>tabSlips(t).filter(s=>s.kdsStatus==='ready').length;
+  const servedForTab=t=>{const sl=tabSlips(t);return sl.length?sl.filter(s=>s.kdsStatus==='served').length:0};
+  const servedStatus=t=>{const sl=tabSlips(t);if(!sl.length)return '';const sv=sl.filter(s=>s.kdsStatus==='served').length;if(sv===sl.length)return '<span class="count" style="background:#16a34a;color:#fff">all served</span>';if(sv>0)return '<span class="count" style="background:#ca8a04;color:#fff">'+sv+'/'+sl.length+' served</span>';return ''};
   const body=tabs.length?tbl([
-    {h:'Table',r:t=>'<b>'+esc(t.ref)+'</b>'+( t.status==='billing'?'<span class="count" style="background:var(--warn);margin-left:6px">billing</span>':'')},
+    {h:'Table',r:t=>'<b>'+esc(t.ref)+'</b>'+( t.status==='billing'?'<span class="count" style="background:var(--warn);margin-left:6px">billing</span>':'')+' '+servedStatus(t)},
     {h:'Rounds',cls:'r',r:t=>t.rounds.length},
     {h:'Items',cls:'r',r:t=>t.rounds.reduce((a,r)=>a+r.lines.reduce((b,l)=>b+l.qty,0),0)},
-    {h:'Ready',cls:'r',r:t=>{const n=readyForTab(t);return n?'<span class="count" style="background:var(--ok,#16a34a);color:#fff">'+n+' ready</span>':'—'}},
+    {h:'Kitchen',cls:'r',r:t=>{const n=readyForTab(t);return n?'<span class="count" style="background:#16a34a;color:#fff">'+n+' ready</span>':'—'}},
     {h:'Opened',r:t=>fmtDT(t.openedAt)},
-    {h:'',cls:'r',r:t=>'<button class="btn primary sm" data-act="r-bill-tab" data-id="'+t.id+'">Bill</button> <button class="btn ghost sm bad" data-act="r-cancel-tab" data-id="'+t.id+'">Cancel</button>'}
+    {h:'',cls:'r',r:t=>{const n=readyForTab(t);return (n?'<button class="btn sm" style="background:#16a34a;color:#fff;border-color:#16a34a" data-act="r-serve-table" data-id="'+t.id+'">✓ Serve</button> ':'')+
+      '<button class="btn primary sm" data-act="r-bill-tab" data-id="'+t.id+'">Bill</button> <button class="btn ghost sm bad" data-act="r-cancel-tab" data-id="'+t.id+'">Cancel</button>'}}
   ],tabs):'<div class="empty">No open tables.</div>';
   modal({title:'Open Tables',wide:true,body:body,actions:[{label:'Close'}]});
+};
+A['r-serve-table']=d=>{
+  const tab=byId(DB.tabs||[],d.id);if(!tab)return;
+  const readySlips=(DB.kSlips||[]).filter(s=>s.kdsStatus==='ready'&&s.status==='printed'&&s.type!=='cancel'&&(s.orderNo===tab.no||s.orderNo.startsWith(tab.no+'-R')));
+  if(!readySlips.length){toast('No ready items for Table '+tab.ref,'err');return}
+  const ts=now();
+  readySlips.forEach(s=>{s.kdsStatus='served';s.servedAt=ts});
+  tab.rounds.forEach(r=>{
+    if(r.servedAt)return;
+    const rNo=tab.no+(r.no>1?'-R'+r.no:'');
+    const rSlips=(DB.kSlips||[]).filter(s=>s.orderNo===rNo&&s.status==='printed'&&s.type!=='cancel');
+    if(rSlips.length&&rSlips.every(s=>s.kdsStatus==='served'))r.servedAt=ts;
+  });
+  audit('tab.serve','Table '+tab.ref+' '+readySlips.length+' item(s)');save();
+  toast('Table '+tab.ref+' — '+readySlips.length+' item(s) marked served');
+  A['r-tables']();
 };
 A['r-bill-tab']=d=>{
   const tab=byId(DB.tabs||[],d.id);if(!tab)return;
