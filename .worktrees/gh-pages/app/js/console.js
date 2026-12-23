@@ -105,7 +105,7 @@ A['item-edit']=d=>{
         clearTimeout(_imgT);
         _imgT=setTimeout(()=>{
           const q=nameIn.value.trim();if(!q)return;
-          const url='https://source.unsplash.com/featured/400x300/?'+encodeURIComponent(q);
+          const url='https://loremflickr.com/400/300/'+encodeURIComponent(q)+'?lock='+Date.now();
           if(imgIn)imgIn.value=url;
           const prev=$('#itemImgPreview',el);
           if(prev)prev.innerHTML='<img src="'+url+'" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display=\'none\'">';
@@ -762,12 +762,12 @@ A['item-fetch-image']=d=>{
   const nameEl=$('#modal [name=name]')||$('[name=name]');
   const query=((nameEl&&nameEl.value)||'').trim();
   if(!query){toast('Enter a product name first','err');return}
-  const r=d.diff?('&r='+Date.now()):'';
-  const url='https://source.unsplash.com/featured/400x300/?'+encodeURIComponent(query)+r;
+  const lock=Date.now();
+  const url='https://loremflickr.com/400/300/'+encodeURIComponent(query)+'?lock='+lock;
   const inp=$('#itemImgUrl');if(inp)inp.value=url;
   const prev=$('#itemImgPreview');
   if(prev){prev.innerHTML='<img src="'+esc(url)+'" alt="Product image" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display=\'none\'">'}
-  toast('Image fetched from Unsplash');
+  toast('Image fetched');
 };
 A['biz-hours-save']=()=>{
   const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
