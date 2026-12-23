@@ -88,7 +88,7 @@ function makeKitchenSlips(order,round,type){
     const slip={id:uid('ks'),orderNo:order.no,orderTs:order.ts,table:order.table||'',orderType:order.type,
       kitchenId:kid==='__default'?null:kid,round:round||1,
       type:type||(round>1?'round2':'normal'),
-      lines:groups[kid],status:'pending',printedAt:null};
+      lines:groups[kid],status:'pending',printedAt:null,kdsStatus:'new'};
     DB.kSlips.push(slip);
     slips.push(slip);
   });
@@ -178,7 +178,7 @@ function vPrintStation(){
 
   const kitchenControls=(DB.kitchens||[]).length?
     '<section class="card mt">'+
-    '<h2 style="margin-bottom:10px">Kitchens</h2>'+
+    '<h2 style="margin-bottom:10px">Kitchens <a href="#/kitchen-slips" class="btn ghost sm" style="float:right;font-size:.85em">Kitchen Queue →</a></h2>'+
     '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
     (DB.kitchens||[]).map(k=>
       '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;border-left:4px solid '+esc(k.color||'#888')+'">'+
@@ -255,4 +255,56 @@ A['kitchen-resume']=d=>{
 C['kotAutoMode']=el=>{
   DB.settings.kotAutoMode=el.checked; save();
   toast(el.checked?'Auto-print enabled':'Manual mode — slips will queue here');
+};
+
+/* ---- Kitchen Queue view (full-screen KDS for kitchen staff, slip-based) ---- */
+function _pinFromCode(code){
+  let n=5381;for(let i=0;i<code.length;i++)n=((n<<5)+n)^code.charCodeAt(i);
+  return String(((n>>>0)%9000)+1000);
+}
+function vKitchenSlips(){
+  if(!bm('kitchen'))return '<div class="page-wrap"><p class="muted">Kitchen module not enabled.</p></div>';
+  const slips=(DB.kSlips||[]).filter(s=>s.status==='printed'&&s.type!=='cancel').sort((a,b)=>a.orderTs-b.orderTs);
+  const kFilt=UIS.ksKitchen||'all';
+  const kitchens=DB.kitchens||[];
+  const filterBar=kitchens.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 16px 4px">'+
+    '<button class="btn '+(kFilt==='all'?'primary':'ghost')+' sm" data-act="ks-filt" data-id="all">All</button>'+
+    kitchens.map(k=>'<button class="btn '+(kFilt===k.id?'primary':'ghost')+' sm" data-act="ks-filt" data-id="'+esc(k.id)+'" style="border-left:3px solid '+esc(k.color||'#888')+'">'+esc(k.name)+'</button>').join('')+
+  '</div>':'';
+  const filtered=kFilt==='all'?slips:slips.filter(s=>s.kitchenId===kFilt);
+  const statusSeq=['new','accepted','preparing','ready'];
+  const statusLabel=s=>({new:'New',accepted:'Accepted',preparing:'Preparing',ready:'Ready'})[s]||s;
+  const nextStatus=s=>{const i=statusSeq.indexOf(s);return i>=0&&i<statusSeq.length-1?statusSeq[i+1]:null};
+  const readyCount=filtered.filter(s=>s.kdsStatus==='ready').length;
+  const cards=filtered.map(s=>{
+    const kds=s.kdsStatus||'new';
+    const next=nextStatus(kds);
+    const mins=Math.floor((now()-s.orderTs)/60000);
+    return '<article class="kt '+(kds==='ready'?'rdy':mins>=12?'late':mins>=6?'warn':'')+'">'+
+      '<header><b>#'+esc(s.orderNo)+'</b><span>'+esc(_kitchenName(s.kitchenId))+(s.table?' · T'+esc(s.table):'')+'</span><time>'+mins+'m</time></header>'+
+      '<ul>'+s.lines.map(l=>'<li><b>'+l.qty+'×</b> '+esc(l.name)+(l.note?'<em> '+esc(l.note)+'</em>':'')+'</li>').join('')+'</ul>'+
+      '<div style="font-size:11px;color:#888;padding:3px 6px;text-align:center">'+statusLabel(kds)+'</div>'+
+      (next?'<button class="btn primary block" data-act="kslip-status" data-id="'+s.id+'" data-st="'+next+'">→ '+statusLabel(next)+'</button>':
+        '<div style="text-align:center;color:var(--ok,#16a34a);font-weight:600;padding:8px;font-size:13px">✓ Ready to serve</div>')+
+    '</article>';
+  }).join('')||'<div class="empty" style="padding:40px;text-align:center">No active slips.</div>';
+  return '<div class="reg kds"><header class="rh">'+
+    '<div class="rb"><svg class="mk" viewBox="0 0 144 127" aria-hidden="true"><use href="#mark"/></svg><strong>Kitchen Queue</strong>'+
+    '<span class="muted">'+filtered.length+' active · '+readyCount+' ready</span></div>'+
+    '<div class="ra"><button class="btn ghost sm" data-act="k-mute">'+(UIS.kmute?'🔇':'🔔')+'</button>'+
+    '<button class="btn ghost sm" data-act="go-print-station">Print Station</button>'+
+    '<button class="btn ghost sm" data-act="r-exit">'+(can('dashboard')?'Console':'Sign out')+'</button></div></header>'+
+    filterBar+
+    '<div class="kcols"><section class="kcol" style="flex:1"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;padding:12px 16px">'+cards+'</div></section></div></div>';
+}
+A['ks-filt']=d=>{UIS.ksKitchen=d.id;render()};
+A['kslip-status']=d=>{
+  const s=byId(DB.kSlips||[],d.id);if(!s)return;
+  s.kdsStatus=d.st;
+  if(d.st==='ready'){
+    s.readyTs=now();
+    if(typeof beep==='function'&&!UIS.kmute)beep();
+    UIS.ksReadyPulse=(UIS.ksReadyPulse||0)+1;
+  }
+  save();render();
 };

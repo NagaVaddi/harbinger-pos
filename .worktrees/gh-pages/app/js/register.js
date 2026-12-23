@@ -185,17 +185,60 @@ A['r-send']=()=>{
   const round={id:uid('tr'),ts:now(),no:roundNo,lines:roundLines,slipIds:[]};
   if(!tab){DB.seq.tab=(DB.seq.tab||0)+1;tab={id:uid('tb'),ref:R.table,no:'T-'+String(DB.seq.tab).padStart(3,'0'),openedAt:now(),openedBy:ME.id,counterId:sess.counterId,customerId:R.customerId||null,status:'open',rounds:[]};DB.tabs.push(tab)}
   tab.rounds.push(round);
-  if(typeof triggerRoundSlips==='function')triggerRoundSlips(tab,round);
-  R.cart=[];R.code=null;R.manual=null;R.redeem=0;
-  audit('tab.send','Table '+R.table+' round '+roundNo);save();
-  toast('Round '+roundNo+' sent — Table '+R.table);render();
+
+  if(DB.settings.features&&DB.settings.features.orderVerification){
+    if(!tab.verifyCode)tab.verifyCode=uid('vc');
+    const qrData={no:tab.no+(roundNo>1?'-R'+roundNo:''),table:tab.ref,biz:DB.settings.business||'',
+      items:roundLines.map(l=>({name:l.name,qty:l.qty})),verifyCode:tab.verifyCode,ts:now()};
+    let b64='';try{b64=btoa(unescape(encodeURIComponent(JSON.stringify(qrData))))}catch(e){b64=btoa(JSON.stringify(qrData))}
+    const verifyUrl=location.href.split('#')[0]+'#/verify?data='+b64;
+    function _pinF(code){let n=5381;for(let i=0;i<code.length;i++)n=((n<<5)+n)^code.charCodeAt(i);return String(((n>>>0)%9000)+1000)}
+    const expectedPin=_pinF(tab.verifyCode);
+    audit('tab.send','Table '+R.table+' round '+roundNo);save();
+    modal({title:'Customer Verification',
+      body:'<p class="muted sm" style="margin-bottom:10px">Customer scans the QR code and confirms the order. They will then see a 4-digit PIN to give you.</p>'+
+        '<div id="qr-verify" style="display:flex;justify-content:center;margin-bottom:12px"></div>'+
+        '<p style="font-size:.78em;color:#aaa;text-align:center;word-break:break-all;margin-bottom:12px">'+esc(verifyUrl)+'</p>'+
+        '<hr style="margin:10px 0">'+
+        '<div class="form2">'+field('Enter 4-digit PIN from customer','pin','',{type:'number',af:0,placeholder:'0000'})+'</div>'+
+        '<p class="err" id="pin-err" style="margin-top:4px;min-height:18px"></p>',
+      onOpen:el=>{
+        const qrEl=el.querySelector('#qr-verify');
+        if(qrEl&&typeof QRCode!=='undefined')try{new QRCode(qrEl,{text:verifyUrl,width:180,height:180,correctLevel:QRCode.CorrectLevel.M})}catch(e){}
+        const pi=el.querySelector('[name="pin"]');if(pi)pi.focus();
+      },
+      enter:el=>$('.btn.primary',el)&&$('.btn.primary',el).click(),
+      actions:[
+        {label:'Skip',fn:()=>{
+          if(typeof triggerRoundSlips==='function')triggerRoundSlips(tab,round);
+          R.cart=[];R.code=null;R.manual=null;R.redeem=0;
+          toast('Round '+roundNo+' sent — Table '+R.table);render();
+        }},
+        {label:'Confirm ✓',cls:'primary',fn:el=>{
+          const entered=(formData(el).pin||'').trim();
+          if(entered!==expectedPin){$('#pin-err',el).textContent='Wrong PIN — ask customer to retry';return false}
+          tab.verified=true;
+          if(typeof triggerRoundSlips==='function')triggerRoundSlips(tab,round);
+          R.cart=[];R.code=null;R.manual=null;R.redeem=0;
+          toast('Verified ✓ — Round '+roundNo+' sent to kitchen');render();
+        }}
+      ]
+    });
+  } else {
+    if(typeof triggerRoundSlips==='function')triggerRoundSlips(tab,round);
+    R.cart=[];R.code=null;R.manual=null;R.redeem=0;
+    audit('tab.send','Table '+R.table+' round '+roundNo);save();
+    toast('Round '+roundNo+' sent — Table '+R.table);render();
+  }
 };
 A['r-tables']=()=>{
   const tabs=(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing');
+  const readyForTab=t=>(DB.kSlips||[]).filter(s=>s.kdsStatus==='ready'&&s.status==='printed'&&s.type!=='cancel'&&(s.orderNo===t.no||s.orderNo.startsWith(t.no+'-R'))).length;
   const body=tabs.length?tbl([
     {h:'Table',r:t=>'<b>'+esc(t.ref)+'</b>'+( t.status==='billing'?'<span class="count" style="background:var(--warn);margin-left:6px">billing</span>':'')},
     {h:'Rounds',cls:'r',r:t=>t.rounds.length},
     {h:'Items',cls:'r',r:t=>t.rounds.reduce((a,r)=>a+r.lines.reduce((b,l)=>b+l.qty,0),0)},
+    {h:'Ready',cls:'r',r:t=>{const n=readyForTab(t);return n?'<span class="count" style="background:var(--ok,#16a34a);color:#fff">'+n+' ready</span>':'—'}},
     {h:'Opened',r:t=>fmtDT(t.openedAt)},
     {h:'',cls:'r',r:t=>'<button class="btn primary sm" data-act="r-bill-tab" data-id="'+t.id+'">Bill</button> <button class="btn ghost sm bad" data-act="r-cancel-tab" data-id="'+t.id+'">Cancel</button>'}
   ],tabs):'<div class="empty">No open tables.</div>';

@@ -120,6 +120,7 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   if(DB.settings.features.kotPrinting===undefined)DB.settings.features.kotPrinting=true;
   if(DB.settings.features.tableManagement===undefined)DB.settings.features.tableManagement=true;
   if(DB.settings.features.restaurantModule===undefined)DB.settings.features.restaurantModule=false;
+  if(DB.settings.features.orderVerification===undefined)DB.settings.features.orderVerification=false;
   if(DB.settings.features.aiImageGen===undefined)DB.settings.features.aiImageGen=true;
   if(DB.settings.features.aiDemandForecast===undefined)DB.settings.features.aiDemandForecast=true;
   if(DB.settings.features.barcodeGen===undefined)DB.settings.features.barcodeGen=true;

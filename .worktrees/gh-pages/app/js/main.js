@@ -19,7 +19,8 @@ const ROUTES={
   settings:{perm:'settings',label:'Control Panel',group:'Admin',v:vSettings},
   register:{perm:'register',label:'Register',full:true,v:vRegister},
   kitchen:{perm:'kitchen',label:'Kitchen',full:true,v:vKitchen},
-  'print-station':{perm:'kitchen',label:'Print Station',group:'Operate',show:()=>bm('kitchen'),v:vPrintStation}
+  'print-station':{perm:'kitchen',label:'Print Station',group:'Operate',show:()=>bm('kitchen'),v:vPrintStation},
+  'kitchen-slips':{perm:'kitchen',label:'Kitchen Queue',full:true,show:()=>bm('kitchen'),v:vKitchenSlips}
 };
 const ICONS={dashboard:'M3 12l9-9 9 9M5 10v10h14V10',catalog:'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',stock:'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4',
   guests:'M16 11a4 4 0 10-8 0M4 21c0-4 4-6 8-6s8 2 8 6',promos:'M20 12l-8 8-9-9V3h8l9 9z',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',outlets:'M3 9l2-5h14l2 5M5 9v11h14V9M9 20v-6h6v6',
@@ -66,21 +67,58 @@ function shell(route,content){
     '<button type="button" class="btn ghost sm" data-act="palette" aria-label="Search and commands">'+tr('Search')+' <kbd class="kb">Ctrl K</kbd></button>'+
     (can('kitchen')&&bm('kitchen')&&!(DB.settings.features&&DB.settings.features.tableManagement===false)?'<button type="button" class="btn ghost sm" data-act="go-kitchen">'+tr('Kitchen display')+'</button>':'')+
     (can('kitchen')&&bm('kitchen')?'<button type="button" class="btn ghost sm" data-act="go-print-station">'+tr('Print Station')+'</button>':'')+
+    (can('kitchen')&&bm('kitchen')?'<button type="button" class="btn ghost sm" data-act="go-kitchen-slips">'+tr('Kitchen Queue')+'</button>':'')+
     (can('register')?'<button type="button" class="btn primary sm" data-act="go-register">'+tr('Open POS')+'</button>':'')+
     '<button type="button" class="btn ghost sm" data-act="mode-toggle" aria-label="Toggle light and dark mode">◐</button><button type="button" class="btn ghost sm" data-act="lang-toggle" aria-label="Language">'+(LANG==='ar'?'EN':'ع')+'</button><button type="button" class="btn ghost sm" data-act="logout">'+tr('Sign out')+'</button></header>'+
     '<main class="view" id="view">'+defaultPwBanner()+content+'</main></div></div>';
+}
+function _verifyPin(code){let n=5381;for(let i=0;i<code.length;i++)n=((n<<5)+n)^code.charCodeAt(i);return String(((n>>>0)%9000)+1000)}
+function vVerify(hfull){
+  let data=null;
+  try{const qs=(hfull||'').includes('?')?(hfull).substring((hfull).indexOf('?')+1):'';
+    const raw=new URLSearchParams(qs).get('data');
+    if(raw)data=JSON.parse(decodeURIComponent(escape(atob(raw))));}catch(e){}
+  if(!data)return '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif"><div style="text-align:center;padding:40px"><h2>Invalid verification link</h2><p style="color:#888;margin-top:8px">Ask the waiter to show you the QR code again.</p></div></div>';
+  const confirmed=sessionStorage.getItem('_vok_'+(data.verifyCode||''))==='1';
+  const items=data.items||[];
+  const bgBase='min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Inter,sans-serif;background:#f0f4ff;padding:20px';
+  const card='background:#fff;border-radius:16px;padding:28px 24px;max-width:360px;width:100%;box-shadow:0 4px 24px rgba(0,0,0,.1)';
+  if(confirmed){
+    const pin=_verifyPin(data.verifyCode||'');
+    return '<div style="'+bgBase+'"><div style="'+card+';text-align:center">'+
+      '<svg style="width:40px;height:40px;margin-bottom:8px" viewBox="0 0 144 127"><rect x="0" y="0" width="60" height="12" fill="#00D4E4"/><rect x="0" y="23" width="60" height="12" fill="#00D4E4"/><rect x="82" y="23" width="62" height="12" fill="#00D4E4"/><rect x="0" y="46" width="144" height="12" fill="#124DF8"/><rect x="0" y="69" width="144" height="12" fill="#124DF8"/></svg>'+
+      '<h2 style="color:#0A0055;margin:0 0 4px">Your Confirmation PIN</h2>'+
+      '<p style="color:#666;font-size:.9em;margin-bottom:20px">Show this PIN to your waiter</p>'+
+      '<div style="font-size:52px;font-weight:800;letter-spacing:14px;color:#124DF8;padding:12px 0;border:2px dashed #124DF8;border-radius:12px;margin-bottom:16px">'+pin+'</div>'+
+      '<p style="color:#aaa;font-size:.82em">PIN for order '+esc(data.no||'')+'</p>'+
+      '</div></div>';
+  }
+  return '<div style="'+bgBase+'"><div style="'+card+'">'+
+    '<div style="text-align:center;margin-bottom:16px">'+
+    '<svg style="width:36px;height:36px" viewBox="0 0 144 127"><rect x="0" y="0" width="60" height="12" fill="#00D4E4"/><rect x="0" y="23" width="60" height="12" fill="#00D4E4"/><rect x="82" y="23" width="62" height="12" fill="#00D4E4"/><rect x="0" y="46" width="144" height="12" fill="#124DF8"/><rect x="0" y="69" width="144" height="12" fill="#124DF8"/></svg>'+
+    '<h2 style="color:#0A0055;margin:6px 0 2px">'+esc(data.biz||'Harbinger')+'</h2>'+
+    '<p style="color:#666;font-size:.88em">Please confirm your order · Table <b>'+esc(data.table||'')+'</b></p></div>'+
+    '<table style="width:100%;border-collapse:collapse;margin-bottom:16px">'+
+    items.map(it=>'<tr style="border-bottom:1px solid #eee"><td style="padding:8px 4px;color:#666">'+Number(it.qty)+'×</td><td style="padding:8px 4px;font-weight:500">'+esc(it.name)+'</td></tr>').join('')+
+    '</table>'+
+    '<button data-act="v-confirm" data-code="'+esc(data.verifyCode||'')+'" style="width:100%;padding:14px;background:#124DF8;color:#fff;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer">Confirm Order ✓</button>'+
+    '<p style="color:#aaa;font-size:.78em;text-align:center;margin-top:12px">Your privacy is protected — no account required</p>'+
+    '</div></div>';
 }
 function render(){
   const root=$('#app'); if(!root)return;
   const ae=document.activeElement, fid=ae&&ae.id, ss=ae&&ae.selectionStart, se=ae&&ae.selectionEnd, hadScroll=$('.tiles')?$('.tiles').scrollTop:0;
   applyTheme();applyLang();
+  const _hfull=location.hash.replace(/^#\/?/,'');
+  if(_hfull.startsWith('verify')){root.innerHTML=vVerify(_hfull);return}
   if(!ME){root.innerHTML=loginHtml();bindLogin();return}
-  const parts=location.hash.replace(/^#\/?/,'').split('/'); let r=parts[0];
+  const parts=_hfull.split('/'); let r=parts[0];
   const def=homeRoute();
   if(!ROUTES[r]||!can(ROUTES[r].perm)||(ROUTES[r].show&&!ROUTES[r].show())){r=def;if(location.hash&&parts[0]!==''){history.replaceState(null,'','#/'+def)}}
   document.title=(ROUTES[r].label||'')+' · Harbinger POS';
   if(r==='register')root.innerHTML=vRegister();
   else if(r==='kitchen'){root.innerHTML=vKitchen();kdsAfter()}
+  else if(r==='kitchen-slips')root.innerHTML=vKitchenSlips();
   else root.innerHTML=shell(r,ROUTES[r].v(parts[1],parts[2]));
   if(r==='settings')bindSettings();
   if(r==='accounts'&&parts[1]==='setup')bindAccounts();
@@ -93,6 +131,8 @@ function render(){
 const homeRoute=()=>can('dashboard')?'dashboard':can('register')?'register':can('jobs')&&bm('jobs')?'jobs':'kitchen';
 A['go-register']=()=>{location.hash='#/register'};
 A['go-kitchen']=()=>{location.hash='#/kitchen'};
+A['go-kitchen-slips']=()=>{location.hash='#/kitchen-slips'};
+A['v-confirm']=d=>{sessionStorage.setItem('_vok_'+(d.code||''),'1');render()};
 A.logout=()=>{logout();location.hash='#/';render()};
 A['nav-toggle']=()=>{UIS.nav=!UIS.nav;render()};
 A['mode-toggle']=()=>{const s=DB.settings,dark=document.documentElement.getAttribute('data-mode')==='dark'||(s.mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);s.mode=dark?'light':'dark';save();render()};
