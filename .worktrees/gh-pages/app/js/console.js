@@ -222,6 +222,71 @@ A['cat-del']=d=>{
   confirmBox('Delete this category?',()=>{DB.categories=DB.categories.filter(c=>c.id!==d.id);save();render()},'Delete');
 };
 
+/* ================= Modifier Groups ================= */
+function mgForm(mg){
+  mg=mg||{required:false,min:1,max:1,mods:[]};
+  const modsHtml=(mg.mods||[]).map((m,i)=>'<div class="mg-mod-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">'+
+    '<input name="mod_name_'+i+'" placeholder="Option name" value="'+esc(m.name||'')+'" style="flex:2;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input name="mod_nameAr_'+i+'" placeholder="Arabic (opt)" value="'+esc(m.nameAr||'')+'" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input name="mod_price_'+i+'" type="number" step="0.01" placeholder="±Price" value="'+esc(m.priceDelta||0)+'" style="width:80px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<input type="checkbox" name="mod_def_'+i+'" title="Default"'+(m.isDefault?' checked':'')+' style="width:16px;height:16px;cursor:pointer;accent-color:var(--brand,#124DF8)" title="Default selection">'+
+    '<button type="button" class="btn ghost sm" data-act="mg-rem-mod" data-idx="'+i+'">✕</button></div>').join('');
+  return '<div class="form2">'+field('Group name','name',mg.name,{req:1,af:1})+field('Arabic name (optional)','nameAr',mg.nameAr)+'</div>'+
+    '<div class="form2" style="margin-top:8px">'+
+    '<label>Min selections</label><input name="minSel" type="number" min="0" max="20" value="'+esc(mg.min||0)+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '<label>Max selections</label><input name="maxSel" type="number" min="1" max="20" value="'+esc(mg.max||1)+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '</div>'+
+    '<div class="chks" style="margin:8px 0">'+check('Required (customer must choose)','required',mg.required)+'</div>'+
+    '<div style="font-size:.9em;font-weight:500;margin:12px 0 6px">Options <span class="muted sm">(check the box to mark as default)</span></div>'+
+    '<div id="mgModRows">'+modsHtml+'</div>'+
+    '<button type="button" class="btn ghost sm" data-act="mg-add-mod" style="margin-top:4px">+ Add option</button>';
+}
+A['mg-open']=()=>{closeModal();route('catalog/modifiers')};
+A['mg-edit']=d=>{
+  const id=d.id, mg=id?byId(DB.modifierGroups||[],id):null;
+  modal({title:mg?'Edit modifier group':'New modifier group',body:mgForm(mg),wide:false,
+    onOpen:el=>{
+      bindArabicAuto(el);
+      el.addEventListener('click',e=>{
+        const a=e.target.closest('[data-act]'); if(!a)return;
+        if(a.dataset.act==='mg-add-mod'){
+          const container=el.querySelector('#mgModRows');
+          const idx=container.querySelectorAll('.mg-mod-row').length;
+          const row=document.createElement('div');
+          row.className='mg-mod-row';row.style.cssText='display:flex;gap:6px;align-items:center;margin-bottom:6px';
+          row.innerHTML='<input name="mod_name_'+idx+'" placeholder="Option name" style="flex:2;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input name="mod_nameAr_'+idx+'" placeholder="Arabic (opt)" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input name="mod_price_'+idx+'" type="number" step="0.01" placeholder="±Price" value="0" style="width:80px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+            '<input type="checkbox" name="mod_def_'+idx+'" style="width:16px;height:16px;cursor:pointer;accent-color:var(--brand,#124DF8)" title="Default selection">'+
+            '<button type="button" class="btn ghost sm" data-act="mg-rem-mod" data-idx="'+idx+'">✕</button>';
+          container.appendChild(row);
+          row.querySelector('input').focus();
+        }
+        if(a.dataset.act==='mg-rem-mod'){a.closest('.mg-mod-row').remove()}
+      });
+    },
+    actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{
+      const d=formData(el);
+      const name=(d.name||'').trim(); if(!name){toast('Name is required','err');return false}
+      const rows=el.querySelectorAll('.mg-mod-row');
+      const mods=[];
+      rows.forEach((r,i)=>{
+        const n=(d['mod_name_'+i]||'').trim(); if(!n)return;
+        mods.push({id:uid('md'),name:n,nameAr:(d['mod_nameAr_'+i]||'').trim(),priceDelta:num(d['mod_price_'+i]||0),isDefault:!!(d['mod_def_'+i]==='1'||d['mod_def_'+i]===true||el.querySelector('[name="mod_def_'+i+'"]')&&el.querySelector('[name="mod_def_'+i+'"]').checked)});
+      });
+      const rec={name:name,nameAr:(d.nameAr||'').trim(),min:Math.max(0,Math.round(num(d.minSel||0))),max:Math.max(1,Math.round(num(d.maxSel||1))),required:!!(d.required==='1'||d.required===true||el.querySelector('[name="required"]')&&el.querySelector('[name="required"]').checked),mods:mods};
+      if(id){Object.assign(byId(DB.modifierGroups,id),rec);audit('mg.update',name)}
+      else{DB.modifierGroups=DB.modifierGroups||[];rec.id=uid('mg');DB.modifierGroups.push(rec);audit('mg.create',name)}
+      save();toast('Modifier group saved');render();
+    }}]});
+};
+A['mg-del']=d=>{
+  const mg=byId(DB.modifierGroups||[],d.id); if(!mg)return;
+  const using=DB.items.filter(i=>(i.modifierGroupIds||[]).indexOf(d.id)>=0).length;
+  if(using){toast(using+' item(s) use this group — remove it from those items first','err');return}
+  confirmBox('Delete modifier group "'+mg.name+'"?',()=>{DB.modifierGroups=DB.modifierGroups.filter(g=>g.id!==d.id);save();render()},'Delete');
+};
+
 /* ================= Stock Room ================= */
 function vStock(tab){
   tab=tab||'onhand'; let body='';
