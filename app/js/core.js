@@ -99,7 +99,7 @@ function save(){
   catch(e){ if(typeof toast==='function')toast('Could not save: browser storage is full or blocked.','err') }
   cloudSave(DB);
 }
-function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNegative=true;DB.settings.sellAlways=1} DB.counts=DB.counts||[]; DB.drivers=DB.drivers||[]; DB.jobs=DB.jobs||[]; DB.warranty=DB.warranty||[]; DB.breakdowns=DB.breakdowns||[]; DB.providers=DB.providers||[]; DB.rxLog=DB.rxLog||[]; DB.suppliers=DB.suppliers||[]; DB.pos=DB.pos||[]; DB.held=DB.held||[]; DB.audit=DB.audit||[]; DB.vouchers=DB.vouchers||[]; DB.seq=DB.seq||{order:0,po:0}; if(DB.seq.job==null)DB.seq.job=0;
+function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNegative=true;DB.settings.sellAlways=1} DB.counts=DB.counts||[]; DB.drivers=DB.drivers||[]; DB.jobs=DB.jobs||[]; DB.warranty=DB.warranty||[]; DB.breakdowns=DB.breakdowns||[]; DB.providers=DB.providers||[]; DB.rxLog=DB.rxLog||[]; DB.suppliers=DB.suppliers||[]; DB.pos=DB.pos||[]; DB.held=DB.held||[]; DB.audit=DB.audit||[]; DB.vouchers=DB.vouchers||[]; DB.seq=DB.seq||{order:0,po:0}; if(DB.seq.job==null)DB.seq.job=0; if(DB.seq.tab==null)DB.seq.tab=0;
   if(DB.settings.blockExpired===undefined)DB.settings.blockExpired=true;
   if(!DB.settings.businessType)DB.settings.businessType='restaurant';
   if(typeof ensureAccounts==='function')ensureAccounts();
@@ -120,13 +120,19 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   if(DB.settings.features.kotPrinting===undefined)DB.settings.features.kotPrinting=true;
   if(DB.settings.features.tableManagement===undefined)DB.settings.features.tableManagement=true;
   if(DB.settings.features.restaurantModule===undefined)DB.settings.features.restaurantModule=false;
+  if(DB.settings.features.orderVerification===undefined)DB.settings.features.orderVerification=false;
   if(DB.settings.features.aiImageGen===undefined)DB.settings.features.aiImageGen=true;
   if(DB.settings.features.aiDemandForecast===undefined)DB.settings.features.aiDemandForecast=true;
   if(DB.settings.features.barcodeGen===undefined)DB.settings.features.barcodeGen=true;
   if(DB.settings.features.eInvoicing===undefined)DB.settings.features.eInvoicing=true;
   if(DB.settings.features.shiftManagement===undefined)DB.settings.features.shiftManagement=true;
   DB.kitchens=DB.kitchens||[];
+  DB.kSlips=DB.kSlips||[]; DB.tabs=DB.tabs||[];
   DB.tables=DB.tables||[];
+  DB.modifierGroups=DB.modifierGroups||[];
+  DB.combos=DB.combos||[];
+  DB.zones=DB.zones||[];
+  if(DB.seq.driver==null)DB.seq.driver=0;
 }
 function audit(action,detail){
   DB.audit.unshift({id:uid('a'),ts:now(),user:ME?ME.id:null,action:action,detail:detail||''});
@@ -268,7 +274,7 @@ function codeCheck(c,base){
 }
 function computeTotals(S){
   const s=DB.settings, rate=s.vatPct/100;
-  const lines=S.cart.map(l=>{const it=itemById(l.itemId),unit=l.price!=null?l.price:it.price;return Object.assign({},l,{it:it,unit:unit,total:r2(l.qty*unit)})});
+  const lines=S.cart.map(l=>{const it=itemById(l.itemId),unit=l.price!=null?l.price:it.price;const lineD=l.lineDiscPct>0?1-Math.min(l.lineDiscPct,100)/100:1;return Object.assign({},l,{it:it,unit:unit,lineDiscPct:l.lineDiscPct||0,total:r2(l.qty*unit*lineD)})});
   const subtotal=r2(lines.reduce((a,l)=>a+l.total,0));
   let rem=subtotal; const discounts=[];
   let best=null;
