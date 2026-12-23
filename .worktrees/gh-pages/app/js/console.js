@@ -30,7 +30,7 @@ function vCatalog(tab){
   if(tab==='categories'){
     const rows=DB.categories;
     body='<div class="bar">'+btn('+ Add category','cat-edit')+'</div>'+tbl([{h:'Category',r:r=>esc(r.name)},{h:'Arabic name',r:r=>esc(r.nameAr||'—')},{h:'Items',cls:'r',r:r=>DB.items.filter(i=>i.categoryId===r.id).length},
-      ...(bm('kitchen')?[{h:'KOT Printer',r:r=>r.kotPrinter?'Printer '+r.kotPrinter:'<span class="muted">—</span>'}]:[]),
+      ...(bm('kitchen')?[{h:'Kitchen',r:r=>{const k=byId(DB.kitchens||[],r.kitchenId);return k?esc(k.name):'<span class="muted">—</span>'}},{h:'KOT Printer',r:r=>r.kotPrinter?'Printer '+r.kotPrinter:'<span class="muted">—</span>'}]:[]),
       {h:'',cls:'r',r:r=>btn('Edit','cat-edit',r.id)+' '+btn('Delete','cat-del',r.id,'danger')}],rows,'No categories.');
   }else{
     const cf=UIS.q.catf||'all';
@@ -41,6 +41,7 @@ function vCatalog(tab){
       tbl([{h:'Item',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},{h:'SKU / barcode',r:r=>esc(r.sku)+'<br><span class="muted sm">'+esc(r.barcode||'')+'</span>'},
         {h:'Pack size',r:r=>esc(r.size||(r.unit&&r.weighed?'per '+r.unit:'—'))},{h:'Category',r:r=>esc(catName(r.categoryId))},{h:'Price',cls:'r',r:r=>fmt(r.price)},{h:'Cost',cls:'r',r:r=>fmt(r.cost)},
         {h:'Margin',cls:'r',r:r=>r.price>0?Math.round((r.price-r.cost)/r.price*100)+'%':'—'},{h:'Stock',cls:'r',r:r=>r.track?stockOf(r.id):'—'},
+        ...(bm('kitchen')&&(DB.kitchens||[]).length?[{h:'Kitchen',r:r=>{const k=byId(DB.kitchens||[],r.kitchenId);return k?esc(k.name):'<span class="muted">—</span>'}}]:[]),
         {h:'Status',r:r=>badge(r.active?'Active':'Archived',r.active?'ok':'')},
         {h:'',cls:'r',r:r=>btn('Edit','item-edit',r.id)+' '+btn('Copy','item-dup',r.id)+' '+btn(r.active?'Archive':'Restore','item-toggle',r.id)}],rows,'No items match.')+pg.html;
   }
@@ -204,12 +205,15 @@ A['item-import']=()=>{
 A['cat-edit']=d=>{
   const c=d.id?byId(DB.categories,d.id):null;
   const kp=DB.settings.kotPrinters||4;
+  const ks=DB.kitchens||[];
+  const kitchenSel=bm('kitchen')&&ks.length?select('Kitchen Station','kitchenId',[['','— Any kitchen —']].concat(ks.map(k=>[k.id,k.name])),c&&c.kitchenId||''):'';
   const printerSel=bm('kitchen')?'<span></span>'+select('KOT Printer','kotPrinter',[['','— None —']].concat(Array.from({length:kp},(_,i)=>[(i+1).toString(),'Printer '+(i+1)])),c&&c.kotPrinter?String(c.kotPrinter):''):'';
-  modal({title:c?'Edit category':'New category',body:'<div class="form2">'+field('Name','name',c&&c.name,{req:1,af:1})+field('Arabic name','nameAr',c&&c.nameAr)+printerSel+'</div>',
+  modal({title:c?'Edit category':'New category',body:'<div class="form2">'+field('Name','name',c&&c.name,{req:1,af:1})+field('Arabic name','nameAr',c&&c.nameAr)+kitchenSel+printerSel+'</div>',
     enter:el=>$('.btn.primary',el).click(),
     actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{const f=formData(el),n=f.name.trim();if(!n){toast('Name required','err');return false}
       const kotP=bm('kitchen')&&f.kotPrinter?parseInt(f.kotPrinter,10):undefined;
-      if(c){c.name=n;c.nameAr=f.nameAr.trim();if(bm('kitchen'))c.kotPrinter=kotP}else DB.categories.push({id:uid('c'),name:n,nameAr:f.nameAr.trim(),kotPrinter:kotP});save();render()}}]});
+      const kid=bm('kitchen')&&ks.length?f.kitchenId||undefined:undefined;
+      if(c){c.name=n;c.nameAr=f.nameAr.trim();if(bm('kitchen')){c.kotPrinter=kotP;c.kitchenId=kid}}else DB.categories.push({id:uid('c'),name:n,nameAr:f.nameAr.trim(),kotPrinter:kotP,kitchenId:kid});save();render()}}]});
 };
 A['cat-kot-save']=()=>{
   const sec=document.getElementById('catKotSection'); if(!sec)return;

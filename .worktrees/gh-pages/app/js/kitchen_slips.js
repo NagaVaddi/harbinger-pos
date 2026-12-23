@@ -43,16 +43,25 @@ function kitchenSlipHtml(slip){
   const lines=slip.lines.map(l=>
     '<tr><td class="qty">'+l.qty+'×</td><td>'+(esc(l.name))+(l.note?'<div class="item-note">'+esc(l.note)+'</div>':'')+'</td></tr>'
   ).join('');
+  const printerTag=slip.kotPrinter?'<span style="font-size:10px;opacity:.7"> [P'+slip.kotPrinter+']</span>':'';
   return '<div class="kslip">'+banner+
-    '<div class="kslip-head"><span class="kslip-kitchen">'+esc(_kitchenName(slip.kitchenId))+'</span><span class="kslip-no">#'+esc(slip.orderNo)+'</span></div>'+
+    '<div class="kslip-head"><span class="kslip-kitchen">'+esc(_kitchenName(slip.kitchenId))+printerTag+'</span><span class="kslip-no">#'+esc(slip.orderNo)+'</span></div>'+
     '<div class="kslip-meta">'+tableStr+' · '+fmtDT(slip.orderTs)+'</div>'+
     '<table class="kslip-items"><tbody>'+lines+'</tbody></table></div>';
 }
 
 function _printSlips(slips){
   if(!slips.length)return;
-  const html=_slipCss()+slips.map(kitchenSlipHtml).join('');
-  printHtml(html);
+  /* Group by kotPrinter so each printer gets a separate print dialog */
+  const byPrinter={};
+  slips.forEach(s=>{const p=s.kotPrinter||0;(byPrinter[p]=byPrinter[p]||[]).push(s)});
+  const groups=Object.keys(byPrinter).sort();
+  if(groups.length<=1){
+    printHtml(_slipCss()+slips.map(kitchenSlipHtml).join(''));
+  }else{
+    /* Stagger each printer group slightly so dialogs don't stack */
+    groups.forEach((p,i)=>setTimeout(()=>printHtml(_slipCss()+byPrinter[p].map(kitchenSlipHtml).join('')),i*600));
+  }
 }
 
 /* ---- kitchen routing (pause fallback) ---- */
@@ -73,22 +82,28 @@ function _routeKitchen(kitchenId){
 /* ---- slip creation ---- */
 function makeKitchenSlips(order,round,type){
   const ks=DB.kitchens||[];
+  /* group key = "kitchenId::kotPrinter" so each station+printer combo is a separate slip */
   const groups={};
   order.lines.forEach(l=>{
     const it=itemById(l.itemId);
-    const rawKid=(it&&it.kitchenId)||'__default';
+    const cat=it?DB.categories.find(c=>c.id===it.categoryId):null;
+    /* kitchenId: item level → category level → default */
+    const rawKid=(it&&it.kitchenId)||(cat&&cat.kitchenId)||'__default';
     const kid=rawKid==='__default'?'__default':(_routeKitchen(rawKid)||rawKid);
-    if(!groups[kid])groups[kid]=[];
-    groups[kid].push({name:l.name,qty:l.qty,note:l.note||''});
+    /* kotPrinter: from order line (set at sale time from cat.kotPrinter), or category now */
+    const kp=l.kotPrinter||(cat&&cat.kotPrinter)||0;
+    const gk=kid+'::'+kp;
+    if(!groups[gk])groups[gk]={kid,kp,lines:[]};
+    groups[gk].lines.push({name:l.name,qty:l.qty,note:l.note||''});
   });
   const slips=[];
-  const hasAssigned=Object.keys(groups).some(k=>k!=='__default');
-  Object.keys(groups).forEach(kid=>{
-    if(kid==='__default'&&hasAssigned)return; // skip unassigned lines if kitchens exist
+  const hasAssigned=Object.values(groups).some(g=>g.kid!=='__default');
+  Object.values(groups).forEach(g=>{
+    if(g.kid==='__default'&&hasAssigned)return; // skip unassigned lines if kitchens exist
     const slip={id:uid('ks'),orderNo:order.no,orderTs:order.ts,table:order.table||'',orderType:order.type,
-      kitchenId:kid==='__default'?null:kid,round:round||1,
+      kitchenId:g.kid==='__default'?null:g.kid,kotPrinter:g.kp||null,round:round||1,
       type:type||(round>1?'round2':'normal'),
-      lines:groups[kid],status:'pending',printedAt:null,kdsStatus:'new'};
+      lines:g.lines,status:'pending',printedAt:null,kdsStatus:'new'};
     DB.kSlips.push(slip);
     slips.push(slip);
   });
@@ -160,12 +175,13 @@ function vPrintStation(){
   const pendingRows=pending.length?pending.map(s=>
     '<tr><td class="sm"><b>#'+esc(s.orderNo)+'</b></td>'+
     '<td class="sm">'+esc(_kitchenName(s.kitchenId))+'</td>'+
+    '<td class="sm">'+(s.kotPrinter?'<span class="badge">P'+s.kotPrinter+'</span>':'<span class="muted">—</span>')+'</td>'+
     '<td class="sm">'+(s.table?esc(s.table):esc(s.orderType))+'</td>'+
     '<td class="sm">'+s.lines.map(l=>l.qty+'× '+esc(l.name)).join(', ')+'</td>'+
     '<td style="white-space:nowrap"><button class="btn primary sm" data-act="kslip-print" data-id="'+s.id+'">Print</button> '+
     '<button class="btn ghost sm bad" data-act="kslip-cancel" data-id="'+s.id+'">✕</button></td></tr>'
   ).join(''):
-    '<tr><td colspan="5" class="empty" style="padding:14px 10px">No pending slips.</td></tr>';
+    '<tr><td colspan="6" class="empty" style="padding:14px 10px">No pending slips.</td></tr>';
 
   const recentRows=recent.length?recent.map(s=>
     '<tr><td class="sm"><b>#'+esc(s.orderNo)+'</b></td>'+
@@ -206,7 +222,7 @@ function vPrintStation(){
     '<h2 style="margin:0">Pending slips <span class="count" style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;background:var(--accent);color:#fff;border-radius:11px;font-size:12px;font-weight:600;margin-left:6px">'+pending.length+'</span></h2>'+
     (pending.length?'<button class="btn primary sm" data-act="kslip-print-all">Print all</button>':'')+
     '</div>'+
-    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Kitchen</th><th>Table / Type</th><th>Items</th><th></th></tr></thead>'+
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Kitchen</th><th>Printer</th><th>Table / Type</th><th>Items</th><th></th></tr></thead>'+
     '<tbody>'+pendingRows+'</tbody></table></div></section>'+
 
     '<section class="card mt">'+

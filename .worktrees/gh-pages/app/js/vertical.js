@@ -232,6 +232,8 @@ function itemExtraFields(it){
   if(bm('provider'))h+=select('Type','kind',[['product','Product'],['service','Service']],it.kind||'product');
   if(bm('serial'))h+=field('Tyre size (e.g. 205/55R16)','size',it.size||'',{max:20})+field('Brand','brand',it.brand||'',{max:30})+field('Warranty (months)','warrantyMonths',it.warrantyMonths||0,{type:'number',min:0,max:120});
   if(bm('kitchen')){
+    const ks=DB.kitchens||[];
+    if(ks.length)h+=select('Kitchen Station (KOT routing)','kitchenId',[['','— Any kitchen —']].concat(ks.map(k=>[k.id,k.name])),it.kitchenId||'');
     h+='<div style="grid-column:1/-1;margin-top:4px;padding-top:10px;border-top:1px solid var(--border)"><b style="font-size:.82em;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Nutritional & Dietary Info</b></div>';
     h+=field('Calories (kcal per serving)','calories',it.calories||'',{type:'number',min:0,placeholder:'e.g. 350'})+field('Allergens / notes','allergens',it.allergens||'',{max:200,placeholder:'e.g. Contains gluten, dairy'});
     h+='<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px">'+
@@ -248,6 +250,7 @@ function itemExtra(d){
   if(d.warrantyMonths!==undefined)o.warrantyMonths=Math.max(0,Math.round(num(d.warrantyMonths)));
   ['size','brand'].forEach(k=>{if(d[k]!==undefined)o[k]=String(d[k]).trim()});
   if(o.kind==='service'){o.track=false}
+  if(d.kitchenId!==undefined)o.kitchenId=d.kitchenId||undefined;
   if(d.calories!==undefined)o.calories=d.calories===''?undefined:Math.max(0,Math.round(num(d.calories)));
   if(d.allergens!==undefined)o.allergens=(d.allergens||'').trim()||undefined;
   ['halal','vegan','vegetarian','glutenFree','dairyFree','spicy'].forEach(k=>{if(k in d)o[k]=!!d[k]});
