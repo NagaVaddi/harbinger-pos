@@ -54,7 +54,18 @@ function vCatalog(tab){
         {h:'Options',cls:'r',r:r=>(r.mods||[]).length},
         {h:'',cls:'r',r:r=>btn('Edit','mg-edit',r.id)+' '+btn('Delete','mg-del',r.id,'danger')}],rows,'No modifier groups yet.');
   }
-  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',[['items','Items'],['categories','Categories'],['modifiers','Modifiers']],tab)+body;
+  if(tab==='combos'){
+    const rows=DB.combos||[];
+    body='<div class="bar"><p class="muted sm">Meal deals bundle multiple items into one price. At the register, customers pick one option per slot.</p><span class="sp"></span>'+btn('+ Add combo','combo-edit',null,'primary')+'</div>'+
+      tbl([{h:'Name',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},
+        {h:'Price',cls:'r',r:r=>fmt(r.price)},
+        {h:'Slots',cls:'r',r:r=>(r.slots||[]).length},
+        {h:'Status',r:r=>badge(r.active?'Active':'Off',r.active?'ok':'')},
+        {h:'',cls:'r',r:r=>btn('Edit','combo-edit',r.id)+' '+btn('Delete','combo-del',r.id,'danger')}],rows,'No combos yet.');
+  }
+  const catalogTabs=[['items','Items'],['categories','Categories'],['modifiers','Modifiers']];
+  if(bm('kitchen'))catalogTabs.push(['combos','Combos']);
+  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',catalogTabs,tab)+body;
 }
 C.catf=el=>{UIS.q.catf=el.value;render()};
 function itemForm(it){
@@ -465,6 +476,65 @@ A['code-edit']=d=>{
       if(d.id)Object.assign(c,rec);else DB.codes.push(Object.assign({id:uid('p'),used:0,created:now()},rec));save();render()}}]});
 };
 A['code-del']=d=>confirmBox('Delete this code?',()=>{DB.codes=DB.codes.filter(c=>c.id!==d.id);save();render()},'Delete');
+
+/* ================= Combos ================= */
+function comboSlotEditor(slots){
+  let html='<div id="comboSlots">';
+  (slots||[{id:uid('sl'),name:'',items:[]}]).forEach((sl,i)=>{
+    html+='<div class="combo-slot" data-slot-idx="'+i+'" style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px">'+
+      '<div style="display:flex;gap:6px;margin-bottom:8px">'+
+      '<input class="slot-name" placeholder="Slot name (e.g. Burger)" value="'+esc(sl.name)+'" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+      '<button type="button" class="btn ghost sm" data-act="combo-slot-del" data-idx="'+i+'" title="Remove slot">✕</button></div>'+
+      '<label style="font-size:.8em;color:var(--muted);margin-bottom:4px;display:block">Items to choose from:</label>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:4px">'+
+      DB.items.filter(x=>x.active).map(it=>'<label style="font-size:.78em;padding:3px 7px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:'+(sl.items&&sl.items.includes(it.id)?'var(--brand)':'var(--bg2,var(--bg)')+'"><input type="checkbox" name="slotitem_'+i+'_'+it.id+'" value="'+esc(it.id)+'" '+(sl.items&&sl.items.includes(it.id)?'checked':'')+' style="margin-right:4px">'+esc(it.name)+'</label>').join('')+
+      '</div></div>';
+  });
+  return html+'</div>'+
+    '<button type="button" class="btn ghost sm" data-act="combo-slot-add" style="margin-top:4px">+ Add slot</button>';
+}
+A['combo-edit']=d=>{
+  let slotState=(d.id?byId(DB.combos,d.id):null);
+  const initSlots=slotState?JSON.parse(JSON.stringify(slotState.slots||[])):[{id:uid('sl'),name:'',items:[]}];
+  let currentSlots=initSlots;
+  const renderSlotEditor=()=>{
+    const el=$('#comboSlotsWrap');if(el)el.innerHTML=comboSlotEditor(currentSlots);
+  };
+  const c=d.id?byId(DB.combos,d.id):{active:true,price:0};
+  const bodyHtml='<div class="form2">'+field('Name','name',c.name,{req:1,af:1})+field('Arabic name (optional)','nameAr',c.nameAr)+
+    field('Combo price','price',c.price,{type:'number',step:'0.01',min:0})+
+    '<label>Description (optional)</label><input name="desc" value="'+esc(c.desc||'')+'" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em">'+
+    '</div>'+check('Active','active',c.active||true)+
+    '<div style="margin-top:16px"><b style="font-size:.9em">Slots</b><p class="muted sm">Each slot = one choice the customer makes.</p><div id="comboSlotsWrap">'+comboSlotEditor(currentSlots)+'</div></div>';
+  modal({title:d.id?'Edit combo':'New combo',wide:true,body:bodyHtml,
+    setup:el=>{
+      el.addEventListener('click',ev=>{
+        const a=ev.target.closest('[data-act]');if(!a)return;
+        if(a.dataset.act==='combo-slot-add'){
+          currentSlots.push({id:uid('sl'),name:'',items:[]});renderSlotEditor();
+        }else if(a.dataset.act==='combo-slot-del'){
+          const idx=parseInt(a.dataset.idx);currentSlots.splice(idx,1);if(!currentSlots.length)currentSlots.push({id:uid('sl'),name:'',items:[]});renderSlotEditor();
+        }
+      });
+    },
+    actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{
+      const f=formData(el),pr=num(f.price);
+      if(!(f.name||'').trim()||pr<=0){toast('Name and a price above zero are required','err');return false}
+      /* read slots from DOM */
+      const wrap=$('#comboSlotsWrap');
+      const slotDivs=wrap?Array.from(wrap.querySelectorAll('.combo-slot')):[];
+      const slots=slotDivs.map((sd,i)=>{
+        const nm=sd.querySelector('.slot-name');
+        const checked=Array.from(sd.querySelectorAll('input[type=checkbox]:checked')).map(cb=>cb.value);
+        return {id:currentSlots[i]?currentSlots[i].id:uid('sl'),name:nm?nm.value.trim():'Slot '+(i+1),items:checked};
+      });
+      if(!slots.length||slots.every(s=>!s.items.length)){toast('Add at least one slot with items','err');return false}
+      const rec={name:f.name.trim(),nameAr:(f.nameAr||'').trim(),price:pr,desc:(f.desc||'').trim(),active:!!f.active,slots:slots};
+      if(d.id)Object.assign(c,rec);else DB.combos.push(Object.assign({id:uid('cmb'),created:now()},rec));
+      save();render();
+    }}]});
+};
+A['combo-del']=d=>confirmBox('Delete this combo?',()=>{DB.combos=DB.combos.filter(c=>c.id!==d.id);save();render()},'Delete');
 
 /* ================= Team ================= */
 function vTeamBase(){

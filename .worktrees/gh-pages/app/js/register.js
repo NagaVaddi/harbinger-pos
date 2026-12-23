@@ -29,10 +29,16 @@ function vRegister(){
   const sess=curSession();
   if(!sess)return vOpenRegister();
   const ct=byId(DB.counters,sess.counterId), T=computeTotals(R), cu=byId(DB.customers,R.customerId);
-  const items=DB.items.filter(i=>i.active&&(R.cat==='all'||i.categoryId===R.cat)&&match(R.q,[i.name,i.nameAr,i.sku,i.barcode,i.size,i.brand]));
+  const activeCombosCat=bm('kitchen')&&(DB.combos||[]).filter(c=>c.active).length>0;
+  const items=R.cat==='combos'?[]:DB.items.filter(i=>i.active&&(R.cat==='all'||i.categoryId===R.cat)&&match(R.q,[i.name,i.nameAr,i.sku,i.barcode,i.size,i.brand]));
   const showTiles=!bm('scanFirst')||!!R.q||!!R.browse;
-  const tiles=showTiles?tilesHtml(items):'<div class="scanbox"><div class="scanbig">'+tr('Scan items')+'</div><p class="muted">'+tr('Use the barcode scanner, or type a name, code or PLU.')+' <code>3*barcode</code> '+tr('adds 3.')+'</p><button type="button" class="btn ghost" data-act="r-browse">'+tr('Browse items')+'</button></div>';
-  const chips=!showTiles?'':'<button type="button" class="chip'+(R.cat==='all'?' on':'')+'" data-act="r-cat" data-id="all">'+tr('All')+'</button>'+DB.categories.map(c=>'<button type="button" class="chip'+(R.cat===c.id?' on':'')+'" data-act="r-cat" data-id="'+c.id+'">'+esc(dn(c))+'</button>').join('');
+  const comboTiles=R.cat==='combos'?(DB.combos||[]).filter(c=>c.active).map(cb=>'<button type="button" class="tile" data-act="r-add-combo" data-id="'+cb.id+'">'+
+    (cb.image?'<span class="ti" style="background-image:url('+esc(cb.image)+')"></span>':'<span class="ti" style="display:flex;align-items:center;justify-content:center;font-size:1.8em">🍱</span>')+
+    '<span class="tn">'+esc(dn(cb))+'</span><span class="tp">'+fmt(cb.price)+'</span>'+
+    '<span class="ts">'+esc((cb.slots||[]).map(s=>s.name||'Slot').join(' + '))+'</span>'+
+    '</button>').join('')||'<div class="empty">No combos available.</div>':'';
+  const tiles=showTiles?(R.cat==='combos'?comboTiles:tilesHtml(items)):'<div class="scanbox"><div class="scanbig">'+tr('Scan items')+'</div><p class="muted">'+tr('Use the barcode scanner, or type a name, code or PLU.')+' <code>3*barcode</code> '+tr('adds 3.')+'</p><button type="button" class="btn ghost" data-act="r-browse">'+tr('Browse items')+'</button></div>';
+  const chips=!showTiles?'':'<button type="button" class="chip'+(R.cat==='all'?' on':'')+'" data-act="r-cat" data-id="all">'+tr('All')+'</button>'+DB.categories.map(c=>'<button type="button" class="chip'+(R.cat===c.id?' on':'')+'" data-act="r-cat" data-id="'+c.id+'">'+esc(dn(c))+'</button>').join('')+(activeCombosCat?'<button type="button" class="chip'+(R.cat==='combos'?' on':'')+'" data-act="r-cat" data-id="combos">🍱 '+tr('Combos')+'</button>':'');
   const lines=T.lines.map(l=>'<div class="ln"><div class="ln-t"><b>'+esc(dn(l.it))+'</b><span>'+(l.lineDiscPct?'<span class="muted" style="font-size:.78em;text-decoration:line-through">'+fmt(r2(l.qty*(l.price!=null?l.price:l.it.price)))+'</span> ':'')+fmt(l.total)+'</span></div>'+lineMeta(l)+'<div class="ln-c">'+lineQtyUi(l)+
     '<button type="button" class="lnk" data-act="r-note" data-id="'+l.key+'">'+(l.note?'✎ '+esc(l.note):tr('+ note'))+'</button>'+
     '<button type="button" class="lnk'+(l.lineDiscPct?' pos':'')+'" data-act="r-line-disc" data-id="'+l.key+'">'+(l.lineDiscPct?'−'+l.lineDiscPct+'%':tr('disc'))+'</button>'+
@@ -85,6 +91,41 @@ A['r-exit']=()=>{if(can('dashboard'))location.hash='#/dashboard';else{logout();l
 /* ---------- cart ---------- */
 A['r-add']=d=>addItemFlow(itemById(d.id));
 A['r-browse']=()=>{R.browse=!R.browse;render()};
+A['r-add-combo']=d=>{
+  const cb=byId(DB.combos,d.id); if(!cb)return;
+  const slots=cb.slots||[];
+  if(!slots.length){/* no slots, just add at combo price */
+    const fake={id:'combo_'+cb.id,name:dn(cb),nameAr:cb.nameAr,price:cb.price,cost:0,tax:true,track:false,active:true,comboId:cb.id};
+    pushLine({itemId:fake.id,it:fake,qty:1,price:cb.price,key:uid('cl'),comboId:cb.id});render();return;
+  }
+  /* step through slots */
+  let slotIdx=0, selections={};
+  const showSlot=()=>{
+    if(slotIdx>=slots.length){/* done — push combo line */
+      const names=slots.map((s,i)=>{const it=byId(DB.items,selections[i]);return it?dn(it):'?';});
+      const fake={id:'combo_'+cb.id,name:dn(cb)+' ('+names.join(', ')+')',nameAr:'',price:cb.price,cost:0,tax:true,track:false,active:true,comboId:cb.id};
+      const comboSlots=slots.map((s,i)=>({slotId:s.id,slotName:s.name,itemId:selections[i]}));
+      pushLine({itemId:'combo_'+cb.id,it:fake,qty:1,price:cb.price,key:uid('cl'),comboId:cb.id,comboSlots:comboSlots});render();
+      return;
+    }
+    const sl=slots[slotIdx];
+    const slotItems=(sl.items||[]).map(id=>byId(DB.items,id)).filter(Boolean).filter(x=>x.active);
+    modal({title:esc(dn(cb))+' — '+esc(sl.name||'Pick item'),
+      body:'<p class="muted" style="margin-bottom:12px">Step '+(slotIdx+1)+' of '+slots.length+'</p>'+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">'+
+        slotItems.map(it=>'<button type="button" class="tile" style="height:90px" data-act="combo-slot-pick" data-id="'+it.id+'">'+
+          (it.image?'<span class="ti" style="background-image:url('+esc(it.image)+')"></span>':'')+
+          '<span class="tn">'+esc(dn(it))+'</span>'+
+          '</button>').join('')+
+        '</div>',
+      setup:el=>{el.addEventListener('click',ev=>{
+        const a=ev.target.closest('[data-act="combo-slot-pick"]');if(!a)return;
+        selections[slotIdx]=a.dataset.id;slotIdx++;closeModal();setTimeout(showSlot,100);
+      })},
+      actions:[{label:'Cancel'}]});
+  };
+  showSlot();
+};
 A['r-inc']=d=>{const l=byId2(d.id);if(!l)return;const it=itemById(l.itemId);if(stockLeft(it)<=0&&(!DB.settings.allowNegative||expiredOnly(it))){toast('No more stock for '+it.name,'err');return}l.qty++;render()};
 A['r-dec']=d=>{const l=byId2(d.id);if(!l)return;l.qty--;if(l.qty<=0)R.cart=R.cart.filter(x=>x!==l);render()};
 A['r-del']=d=>{R.cart=R.cart.filter(x=>x.key!==d.id);render()};

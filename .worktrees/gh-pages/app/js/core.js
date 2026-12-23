@@ -130,6 +130,9 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   DB.kSlips=DB.kSlips||[]; DB.tabs=DB.tabs||[];
   DB.tables=DB.tables||[];
   DB.modifierGroups=DB.modifierGroups||[];
+  DB.combos=DB.combos||[];
+  DB.zones=DB.zones||[];
+  if(DB.seq.driver==null)DB.seq.driver=0;
 }
 function audit(action,detail){
   DB.audit.unshift({id:uid('a'),ts:now(),user:ME?ME.id:null,action:action,detail:detail||''});
