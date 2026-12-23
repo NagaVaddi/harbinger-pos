@@ -44,7 +44,16 @@ function vCatalog(tab){
         {h:'Status',r:r=>badge(r.active?'Active':'Archived',r.active?'ok':'')},
         {h:'',cls:'r',r:r=>btn('Edit','item-edit',r.id)+' '+btn('Copy','item-dup',r.id)+' '+btn(r.active?'Archive':'Restore','item-toggle',r.id)}],rows,'No items match.')+pg.html;
   }
-  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',[['items','Items'],['categories','Categories']],tab)+body;
+  if(tab==='modifiers'){
+    const rows=DB.modifierGroups||[];
+    body='<div class="bar">'+btn('+ Add modifier group','mg-edit')+'</div>'+
+      tbl([{h:'Group name',r:r=>'<b>'+esc(r.name)+'</b>'+(r.nameAr?'<br><span class="muted sm">'+esc(r.nameAr)+'</span>':'')},
+        {h:'Required',r:r=>r.required?badge('Required','ok'):badge('Optional','')},
+        {h:'Select',r:r=>(r.min||0)+' – '+(r.max||1)},
+        {h:'Options',cls:'r',r:r=>(r.mods||[]).length},
+        {h:'',cls:'r',r:r=>btn('Edit','mg-edit',r.id)+' '+btn('Delete','mg-del',r.id,'danger')}],rows,'No modifier groups yet.');
+  }
+  return head(tr('Products'),'Items, categories and prices')+tabs('catalog',[['items','Items'],['categories','Categories'],['modifiers','Modifiers']],tab)+body;
 }
 C.catf=el=>{UIS.q.catf=el.value;render()};
 function itemForm(it){
@@ -67,7 +76,7 @@ function itemForm(it){
     '<div style="margin-top:16px">'+
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
     '<label style="font-size:.9em;font-weight:500;margin:0">Product Image</label>'+
-    '<span style="font-size:.78em;color:var(--accent,#3b82f6)">✨ Auto-fetched from Unsplash</span>'+
+    '<span style="font-size:.78em;color:var(--accent,#3b82f6)">✨ Auto-fetched image</span>'+
     '</div>'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
     '<div id="itemImgPreview" style="flex-shrink:0;width:80px;height:80px;border-radius:8px;border:1px dashed var(--border);background:var(--bg2,rgba(128,128,128,.08));display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;cursor:pointer" title="Click to upload or fetch image" data-act="item-upload-image">'+
@@ -75,10 +84,16 @@ function itemForm(it){
     '<div style="flex:1">'+
     '<input type="file" id="itemImgFile" accept="image/*" style="display:none">'+
     '<button type="button" class="btn ghost sm" data-act="item-upload-image" style="width:100%;margin-bottom:6px">&#x1F4C1; Upload from device</button>'+
-    '<button type="button" class="btn primary sm" data-act="item-fetch-image" data-diff="1" style="width:100%;margin-bottom:8px">&#x21BB; Get different image (Unsplash)</button>'+
+    '<button type="button" class="btn primary sm" data-act="item-fetch-image" data-diff="1" style="width:100%;margin-bottom:8px">&#x21BB; Get different image</button>'+
     '<label style="font-size:.82em;color:var(--muted);display:block;margin-bottom:4px">Or paste image URL</label>'+
     '<input name="image" type="url" placeholder="https://..." value="'+esc(it.image||'')+'" style="width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.88em;box-sizing:border-box" id="itemImgUrl">'+
-    '</div></div></div>';
+    '</div></div></div>'+
+    (DB.modifierGroups&&DB.modifierGroups.length?
+      '<div style="margin-top:16px"><div style="font-size:.9em;font-weight:500;margin-bottom:8px">Modifier Groups</div>'+
+      '<div style="display:flex;flex-direction:column;gap:6px">'+
+      DB.modifierGroups.map(g=>{const checked=(it.modifierGroupIds||[]).indexOf(g.id)>=0;return '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1.5px solid '+(checked?'var(--brand,#124DF8)':'var(--border)')+';border-radius:8px;cursor:pointer;background:'+(checked?'rgba(18,77,248,.06)':'var(--bg)')+'"><input type="checkbox" name="mgid_'+esc(g.id)+'" value="1"'+(checked?' checked':'')+' style="width:15px;height:15px;cursor:pointer;accent-color:var(--brand,#124DF8)"><span style="flex:1;font-size:.9em"><b>'+esc(g.name)+'</b>'+(g.nameAr?' <span class="muted">'+esc(g.nameAr)+'</span>':'')+' <span class="muted sm">'+(g.required?'required':'optional')+', pick '+(g.min||0)+'–'+(g.max||1)+'</span></span></label>';}).join('')+
+      '</div></div>'
+    :'<div style="margin-top:12px;font-size:.82em;color:var(--muted)">No modifier groups yet — <a class="lnk" data-act="mg-open">create one in the Modifiers tab</a></div>');
 }
 function saveItem(id,d){
   const name=d.name.trim(); if(!name){toast('Name is required','err');return false}
@@ -86,7 +101,8 @@ function saveItem(id,d){
   const sku=d.sku.trim()||('SKU'+String(DB.items.length+1).padStart(3,'0')), bc=d.barcode.trim();
   if(DB.items.some(x=>x.id!==id&&x.sku.toLowerCase()===sku.toLowerCase())){toast('SKU already exists','err');return false}
   if(bc&&DB.items.some(x=>x.id!==id&&x.barcode===bc)){toast('Barcode already exists','err');return false}
-  const rec={name:name,nameAr:d.nameAr.trim(),sku:sku,barcode:bc,categoryId:d.categoryId,price:price,cost:cost,tax:!!d.tax,track:!!d.track,reorder:Math.max(0,num(d.reorder)),active:!!d.active,supplierId:d.supplierId||'',leadDays:d.leadDays===''?2:Math.max(0,Math.round(num(d.leadDays))),image:(d.image||'').trim()||undefined};
+  const mgIds=(DB.modifierGroups||[]).filter(g=>d['mgid_'+g.id]==='1'||d['mgid_'+g.id]===true).map(g=>g.id);
+  const rec={name:name,nameAr:d.nameAr.trim(),sku:sku,barcode:bc,categoryId:d.categoryId,price:price,cost:cost,tax:!!d.tax,track:!!d.track,reorder:Math.max(0,num(d.reorder)),active:!!d.active,supplierId:d.supplierId||'',leadDays:d.leadDays===''?2:Math.max(0,Math.round(num(d.leadDays))),image:(d.image||'').trim()||undefined,modifierGroupIds:mgIds.length?mgIds:undefined};
   Object.assign(rec,itemExtra(d));
   if(id){Object.assign(itemById(id),rec);audit('item.update',name)}else{rec.id=uid('i');DB.items.push(rec);audit('item.create',name)}
   save();toast('Item saved');render();

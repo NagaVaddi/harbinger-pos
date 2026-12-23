@@ -2,13 +2,15 @@
 /* Harbinger Dashboard — one dashboard engine, six layouts (restaurant, supermarket, retail, pharmacy, clinic, salon).
    Each business type picks its KPI tiles and its panels (BIZ[type].dash). Sales are shown ex-tax: that is what the business actually earns. */
 
-const D_RANGES=[['today','Today'],['yesterday','Yesterday'],['7d','Last 7 days'],['30d','Last 30 days']];
+const D_RANGES=[['today','Today'],['yesterday','Yesterday'],['7d','Last 7 days'],['30d','Last 30 days'],['custom','Custom…']];
 const dayStart=ts=>{const d=new Date(ts);d.setHours(0,0,0,0);return d.getTime()};
+const dayEnd=ts=>{const d=new Date(ts);d.setHours(23,59,59,999);return d.getTime()};
 function dRange(r){
   const t=now(), s0=dayStart(t), DAYMS=864e5;
   if(r==='yesterday')return {from:s0-DAYMS,to:s0-1,pf:s0-2*DAYMS,pt:s0-DAYMS-1,label:'vs the day before',days:1,hourly:true};
   if(r==='7d')return {from:s0-6*DAYMS,to:t,pf:s0-13*DAYMS,pt:s0-6*DAYMS-1,label:'vs the previous 7 days',days:7};
   if(r==='30d')return {from:s0-29*DAYMS,to:t,pf:s0-59*DAYMS,pt:s0-29*DAYMS-1,label:'vs the previous 30 days',days:30};
+  if(r==='custom'&&UIS.drFrom&&UIS.drTo){const f=UIS.drFrom,to2=UIS.drTo,d=Math.max(1,Math.round((to2-f)/DAYMS));return {from:f,to:to2,pf:f-d*DAYMS,pt:f-1,label:'vs previous '+d+' days',days:d};}
   return {from:s0,to:t,pf:s0-DAYMS,pt:s0-1,label:'vs yesterday',days:1,hourly:true};
 }
 const inR=(o,a,b)=>o.ts>=a&&o.ts<=b;
@@ -192,7 +194,8 @@ function vDashboard(){
   const rng=UIS.dr||'today', R_=dRange(rng);
   const cur=agg(DB.orders.filter(o=>inR(o,R_.from,R_.to))), prev=agg(DB.orders.filter(o=>inR(o,R_.pf,R_.pt))), c=buildCtx(R_,cur,prev);
   const empty=!DB.orders.length?'<section class="card emptycard"><h2>No sales yet</h2><p class="muted">Open the POS and make a sale, or load 2 weeks of realistic <b>'+esc(biz().name)+'</b> sample sales to see every chart and report working.</p><div class="bar">'+btn(tr('Open POS'),'go-register',null,'primary')+(can('settings')?btn('Load sample sales (14 days)','demo-data'):'')+'</div></section>':'';
-  const rangeBar='<div class="segs rng" role="group" aria-label="Period">'+D_RANGES.map(r=>'<button type="button" class="seg'+(rng===r[0]?' on':'')+'" data-act="dash-range" data-id="'+r[0]+'">'+r[1]+'</button>').join('')+'</div>';
+  const customLabel=rng==='custom'&&UIS.drFrom&&UIS.drTo?fmtDate(UIS.drFrom)+' – '+fmtDate(UIS.drTo):'Custom…';
+  const rangeBar='<div class="segs rng" role="group" aria-label="Period">'+D_RANGES.map(r=>'<button type="button" class="seg'+(rng===r[0]?' on':'')+'" data-act="dash-range" data-id="'+r[0]+'">'+(r[0]==='custom'?customLabel:r[1])+'</button>').join('')+'</div>';
   const rows=biz().dash.map(row=>{
     const cells=row.map(id=>W[id]?W[id](c):'').filter(Boolean); if(!cells.length)return '';
     return cells.length===1?(row[0]==='brief'?cells[0]:'<div class="cols1">'+cells[0]+'</div>'):'<div class="'+(cells.length>=3?'cols3':'cols2')+'">'+cells.join('')+'</div>';
@@ -200,7 +203,19 @@ function vDashboard(){
   return head(tr('Dashboard'),DB.settings.business+' · '+biz().name+' · '+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}),rangeBar+btn(tr('Open POS'),'go-register',null,'primary'))+
     empty+'<div class="kpis dks">'+kpiTiles(c).join('')+'</div>'+rows;
 }
-A['dash-range']=d=>{UIS.dr=d.id;render()};
+A['dash-range']=d=>{
+  if(d.id!=='custom'){UIS.dr=d.id;render();return;}
+  const toISO=ts=>ts?new Date(ts).toISOString().slice(0,10):'';
+  modal({title:'Custom date range',
+    body:field('From','from',toISO(UIS.drFrom)||toISO(now()-30*864e5),{type:'date',af:1})+field('To','to',toISO(UIS.drTo)||toISO(now()),{type:'date'}),
+    enter:el=>$('.btn.primary',el).click(),
+    actions:[{label:'Cancel'},{label:'Apply',cls:'primary',fn:el=>{
+      const fd=formData(el),f=new Date(fd.from),to2=new Date(fd.to);
+      if(!fd.from||!fd.to||isNaN(f)||isNaN(to2)){toast('Pick a valid date range','err');return false;}
+      if(f>to2){toast('Start must be before end','err');return false;}
+      UIS.drFrom=f.getTime();UIS.drTo=dayEnd(to2.getTime());UIS.dr='custom';render();
+    }}]});
+};
 
 /* ================= Sample data (type-aware) ================= */
 const DEMO_GUESTS=[['Fatima Al Mansoori','0501100001'],['Mohammed Al Harbi','0501100002'],['Priya Nair','0501100003'],['Hassan Al Zaabi','0501100004'],['Layla Haddad','0501100005'],['Rahul Sharma','0501100006'],['Noura Al Qahtani','0501100007'],['Yusuf Khan','0501100008']];

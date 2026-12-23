@@ -129,6 +129,7 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   DB.kitchens=DB.kitchens||[];
   DB.kSlips=DB.kSlips||[]; DB.tabs=DB.tabs||[];
   DB.tables=DB.tables||[];
+  DB.modifierGroups=DB.modifierGroups||[];
 }
 function audit(action,detail){
   DB.audit.unshift({id:uid('a'),ts:now(),user:ME?ME.id:null,action:action,detail:detail||''});
@@ -270,7 +271,7 @@ function codeCheck(c,base){
 }
 function computeTotals(S){
   const s=DB.settings, rate=s.vatPct/100;
-  const lines=S.cart.map(l=>{const it=itemById(l.itemId),unit=l.price!=null?l.price:it.price;return Object.assign({},l,{it:it,unit:unit,total:r2(l.qty*unit)})});
+  const lines=S.cart.map(l=>{const it=itemById(l.itemId),unit=l.price!=null?l.price:it.price;const lineD=l.lineDiscPct>0?1-Math.min(l.lineDiscPct,100)/100:1;return Object.assign({},l,{it:it,unit:unit,lineDiscPct:l.lineDiscPct||0,total:r2(l.qty*unit*lineD)})});
   const subtotal=r2(lines.reduce((a,l)=>a+l.total,0));
   let rem=subtotal; const discounts=[];
   let best=null;

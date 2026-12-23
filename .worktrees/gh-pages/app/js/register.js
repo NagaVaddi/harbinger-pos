@@ -33,8 +33,10 @@ function vRegister(){
   const showTiles=!bm('scanFirst')||!!R.q||!!R.browse;
   const tiles=showTiles?tilesHtml(items):'<div class="scanbox"><div class="scanbig">'+tr('Scan items')+'</div><p class="muted">'+tr('Use the barcode scanner, or type a name, code or PLU.')+' <code>3*barcode</code> '+tr('adds 3.')+'</p><button type="button" class="btn ghost" data-act="r-browse">'+tr('Browse items')+'</button></div>';
   const chips=!showTiles?'':'<button type="button" class="chip'+(R.cat==='all'?' on':'')+'" data-act="r-cat" data-id="all">'+tr('All')+'</button>'+DB.categories.map(c=>'<button type="button" class="chip'+(R.cat===c.id?' on':'')+'" data-act="r-cat" data-id="'+c.id+'">'+esc(dn(c))+'</button>').join('');
-  const lines=T.lines.map(l=>'<div class="ln"><div class="ln-t"><b>'+esc(dn(l.it))+'</b><span>'+fmt(l.total)+'</span></div>'+lineMeta(l)+'<div class="ln-c">'+lineQtyUi(l)+
-    '<button type="button" class="lnk" data-act="r-note" data-id="'+l.key+'">'+(l.note?'✎ '+esc(l.note):tr('+ note'))+'</button><button type="button" class="lnk bad" data-act="r-del" data-id="'+l.key+'" aria-label="Remove">✕</button></div></div>').join('')||'<div class="empty">'+tr('Tap an item or scan a barcode to start.')+'</div>';
+  const lines=T.lines.map(l=>'<div class="ln"><div class="ln-t"><b>'+esc(dn(l.it))+'</b><span>'+(l.lineDiscPct?'<span class="muted" style="font-size:.78em;text-decoration:line-through">'+fmt(r2(l.qty*(l.price!=null?l.price:l.it.price)))+'</span> ':'')+fmt(l.total)+'</span></div>'+lineMeta(l)+'<div class="ln-c">'+lineQtyUi(l)+
+    '<button type="button" class="lnk" data-act="r-note" data-id="'+l.key+'">'+(l.note?'✎ '+esc(l.note):tr('+ note'))+'</button>'+
+    '<button type="button" class="lnk'+(l.lineDiscPct?' pos':'')+'" data-act="r-line-disc" data-id="'+l.key+'">'+(l.lineDiscPct?'−'+l.lineDiscPct+'%':tr('disc'))+'</button>'+
+    '<button type="button" class="lnk bad" data-act="r-del" data-id="'+l.key+'" aria-label="Remove">✕</button></div></div>').join('')||'<div class="empty">'+tr('Tap an item or scan a barcode to start.')+'</div>';
   const disc=T.discounts.map(d=>'<div class="tr disc"><span>'+esc(d.label)+'</span><span>−'+fmt(d.amount)+'</span></div>').join('');
   const tableEnabled=!(DB.settings.features&&DB.settings.features.tableManagement===false);
   if(!tableEnabled&&R.type==='dine-in')R.type='takeaway';
@@ -105,6 +107,18 @@ function bindNotePresets(el){
   }));
 }
 A['r-note']=d=>{const l=byId2(d.id);modal({title:'Item note',body:field('Note','note',l.note,{af:1,max:100})+notePresetsHtml(),onOpen:bindNotePresets,enter:el=>$('.btn.primary',el).click(),actions:[{label:'Cancel'},{label:'Save',cls:'primary',fn:el=>{l.note=formData(el).note.trim();render()}}]})};
+A['r-line-disc']=d=>{
+  const l=byId2(d.id);if(!l)return;
+  modal({title:'Item discount — '+esc(dn(itemById(l.itemId))),
+    body:field('Discount %','pct',l.lineDiscPct||'',{type:'number',min:0,max:100,step:'0.1',af:1,placeholder:'0'})+'<p class="muted sm">Enter 0 to remove. Your cap without approval: '+roleCap()+'%.</p>',
+    enter:el=>$('.btn.primary',el).click(),
+    actions:[{label:'Remove disc',fn:()=>{l.lineDiscPct=undefined;render()}},{label:'Cancel'},{label:'Apply',cls:'primary',fn:el=>{
+      const pct=num(formData(el).pct);
+      if(pct<0||pct>100){toast('Enter 0–100','err');return false}
+      const apply=()=>{l.lineDiscPct=pct||undefined;render()};
+      if(pct>roleCap())requireManager('Item discount '+pct+'% exceeds your limit of '+roleCap()+'%',apply);else apply();
+    }}]});
+};
 A['r-cat']=d=>{R.cat=d.id;render()};
 A['r-type']=d=>{R.type=d.id;if(d.id!=='dine-in')R.table='';render()};
 I.rq=el=>{R.q=el.value;render()};
@@ -340,7 +354,7 @@ function finalizeOrder(S,sess,payments,change,extra){
     const allocs=l.it.track?deductStock(l.it.id,l.qty,"Sale "+no):[];
     const cat=byId(DB.categories,l.it.categoryId);
     const kotEnabled=!(DB.settings.features&&DB.settings.features.kotPrinting===false);
-    return {itemId:l.it.id,name:l.it.name,qty:l.qty,price:l.unit,cost:l.it.cost,tax:l.it.tax,note:l.note,unit:l.it.unit||'',kind:l.it.kind||'product',rx:l.rx||null,provider:l.provider||'',serial:l.serial||null,allocs:allocs,cogs:l.it.track?allocCost(allocs,l.it.id):0,kotPrinter:kotEnabled?(cat&&cat.kotPrinter)||null:null};
+    return {itemId:l.it.id,name:l.it.name,qty:l.qty,price:l.unit,cost:l.it.cost,tax:l.it.tax,note:l.note,unit:l.it.unit||'',kind:l.it.kind||'product',rx:l.rx||null,provider:l.provider||'',serial:l.serial||null,allocs:allocs,cogs:l.it.track?allocCost(allocs,l.it.id):0,kotPrinter:kotEnabled?(cat&&cat.kotPrinter)||null:null,lineDiscPct:l.lineDiscPct||undefined};
   });
   const cu=byId(DB.customers,S.customerId), earned=cu?Math.floor(T.total*DB.settings.pointsPerAed):0;
   const usedCode=T.discounts.some(d=>d.kind==="code")?S.code:null;
