@@ -1,0 +1,178 @@
+'use strict';
+/* Kitchen printed slips — "Printed slips only" mode.
+   Generates browser-printable KOT slips per kitchen section.
+   DB.kSlips schema: {id, orderNo, orderTs, table, orderType, kitchenId, round,
+     type:'normal'|'round2'|'cancel'|'reprint',
+     lines:[{name,qty,note}], status:'pending'|'printed'|'cancelled', printedAt} */
+
+/* ---- slip helpers ---- */
+function _kitchenName(kid){
+  if(!kid)return 'Kitchen';
+  const k=byId(DB.kitchens||[],kid); return k?k.name:'Kitchen';
+}
+
+function _slipCss(){
+  return '<style>'+
+    '*{box-sizing:border-box;margin:0;padding:0}'+
+    'body{font-family:"Courier New",monospace;font-size:13px;background:#fff;color:#000}'+
+    '.kslip{width:220px;padding:10px;page-break-after:always}'+
+    '.kslip:last-child{page-break-after:auto}'+
+    '.kslip-banner{font-weight:bold;text-align:center;padding:5px 8px;margin-bottom:8px;border:2px solid;font-size:14px}'+
+    '.kslip-banner.reprint{border-color:#c2410c;color:#c2410c}'+
+    '.kslip-banner.cancel{border-color:#b91c1c;color:#b91c1c}'+
+    '.kslip-banner.round2{border-color:#1d4ed8;color:#1d4ed8}'+
+    '.kslip-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3px}'+
+    '.kslip-kitchen{font-size:16px;font-weight:bold;text-transform:uppercase}'+
+    '.kslip-no{font-size:13px;font-weight:bold}'+
+    '.kslip-meta{font-size:11px;color:#555;border-bottom:1px dashed #aaa;padding-bottom:6px;margin-bottom:6px}'+
+    '.kslip-items{width:100%;border-collapse:collapse}'+
+    '.kslip-items td{padding:3px 2px;vertical-align:top}'+
+    '.qty{font-weight:bold;width:28px;white-space:nowrap}'+
+    '.item-note{font-size:11px;color:#444;font-style:italic;margin-top:1px}'+
+    '@media print{button,.no-print{display:none!important}.kslip{page-break-after:always}}'+
+    '</style>';
+}
+
+function kitchenSlipHtml(slip){
+  const isReprint=slip.type==='reprint', isCancel=slip.type==='cancel', isRound2=slip.type==='round2';
+  const banner=isReprint?'<div class="kslip-banner reprint">⚠ REPRINT — DO NOT REPEAT</div>':
+    isCancel?'<div class="kslip-banner cancel">✕ CANCELLED</div>':
+    isRound2?'<div class="kslip-banner round2">+ ROUND '+slip.round+'</div>':'';
+  const tableStr=slip.table?'Table: <b>'+esc(slip.table)+'</b>':
+    slip.orderType==='takeaway'?'Takeaway':slip.orderType==='delivery'?'Delivery':'Dine-in';
+  const lines=slip.lines.map(l=>
+    '<tr><td class="qty">'+l.qty+'×</td><td>'+(esc(l.name))+(l.note?'<div class="item-note">'+esc(l.note)+'</div>':'')+'</td></tr>'
+  ).join('');
+  return '<div class="kslip">'+banner+
+    '<div class="kslip-head"><span class="kslip-kitchen">'+esc(_kitchenName(slip.kitchenId))+'</span><span class="kslip-no">#'+esc(slip.orderNo)+'</span></div>'+
+    '<div class="kslip-meta">'+tableStr+' · '+fmtDT(slip.orderTs)+'</div>'+
+    '<table class="kslip-items"><tbody>'+lines+'</tbody></table></div>';
+}
+
+function _printSlips(slips){
+  if(!slips.length)return;
+  const html=_slipCss()+slips.map(kitchenSlipHtml).join('');
+  printHtml(html);
+}
+
+/* ---- slip creation ---- */
+function makeKitchenSlips(order,round,type){
+  const ks=DB.kitchens||[];
+  const groups={};
+  order.lines.forEach(l=>{
+    const it=itemById(l.itemId);
+    const kid=(it&&it.kitchenId)||'__default';
+    if(!groups[kid])groups[kid]=[];
+    groups[kid].push({name:l.name,qty:l.qty,note:l.note||''});
+  });
+  const slips=[];
+  const hasAssigned=Object.keys(groups).some(k=>k!=='__default');
+  Object.keys(groups).forEach(kid=>{
+    if(kid==='__default'&&hasAssigned)return; // skip unassigned lines if kitchens exist
+    const slip={id:uid('ks'),orderNo:order.no,orderTs:order.ts,table:order.table||'',orderType:order.type,
+      kitchenId:kid==='__default'?null:kid,round:round||1,
+      type:type||(round>1?'round2':'normal'),
+      lines:groups[kid],status:'pending',printedAt:null};
+    DB.kSlips.push(slip);
+    slips.push(slip);
+  });
+  return slips;
+}
+
+/* Called from finalizeOrder (register.js) — no save() needed here, outer caller saves */
+function triggerKitchenSlips(order){
+  if(!bm('kitchen'))return;
+  if(DB.settings.features&&DB.settings.features.kotPrinting===false)return;
+  const slips=makeKitchenSlips(order,1,'normal');
+  if(!slips.length)return;
+  if(DB.settings.kotAutoMode!==false){
+    // auto mode: print immediately, mark as printed
+    const ts=now();
+    slips.forEach(s=>{s.status='printed';s.printedAt=ts});
+    setTimeout(()=>_printSlips(slips),350); // slight delay so receipt modal appears first
+  }
+  // manual mode: slips stay as 'pending' in queue
+}
+
+/* ---- Print Station view ---- */
+function vPrintStation(){
+  if(!bm('kitchen'))return '<div class="page-wrap"><p class="muted">Kitchen module not enabled for this business type.</p></div>';
+  const kSlips=DB.kSlips||[];
+  const autoMode=DB.settings.kotAutoMode!==false;
+  const pending=kSlips.filter(s=>s.status==='pending').sort((a,b)=>a.orderTs-b.orderTs);
+  const recent=kSlips.filter(s=>s.status==='printed').sort((a,b)=>(b.printedAt||0)-(a.printedAt||0)).slice(0,30);
+
+  const pendingRows=pending.length?pending.map(s=>
+    '<tr><td class="sm"><b>#'+esc(s.orderNo)+'</b></td>'+
+    '<td class="sm">'+esc(_kitchenName(s.kitchenId))+'</td>'+
+    '<td class="sm">'+(s.table?esc(s.table):esc(s.orderType))+'</td>'+
+    '<td class="sm">'+s.lines.map(l=>l.qty+'× '+esc(l.name)).join(', ')+'</td>'+
+    '<td style="white-space:nowrap"><button class="btn primary sm" data-act="kslip-print" data-id="'+s.id+'">Print</button> '+
+    '<button class="btn ghost sm bad" data-act="kslip-cancel" data-id="'+s.id+'">✕</button></td></tr>'
+  ).join(''):
+    '<tr><td colspan="5" class="empty" style="padding:14px 10px">No pending slips.</td></tr>';
+
+  const recentRows=recent.length?recent.map(s=>
+    '<tr><td class="sm"><b>#'+esc(s.orderNo)+'</b></td>'+
+    '<td class="sm">'+esc(_kitchenName(s.kitchenId))+'</td>'+
+    '<td class="sm">'+(s.table?esc(s.table):esc(s.orderType))+'</td>'+
+    '<td class="sm">'+fmtDT(s.printedAt||s.orderTs)+'</td>'+
+    '<td><button class="btn ghost sm" data-act="kslip-reprint" data-id="'+s.id+'">Reprint</button></td></tr>'
+  ).join(''):
+    '<tr><td colspan="5" class="empty" style="padding:14px 10px">None yet.</td></tr>';
+
+  return '<div class="page-wrap">'+
+    '<div class="pg-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
+    '<h1>Print Station</h1>'+
+    '<label style="display:flex;align-items:center;gap:8px;font-size:.9em;cursor:pointer">'+
+    '<input type="checkbox" id="kot-auto" data-ch="kotAutoMode"'+(autoMode?' checked':'')+'>'+
+    '<span>Auto-print on order send</span></label></div>'+
+    (autoMode?'<p class="muted sm" style="margin-bottom:12px">Slips print automatically when an order is sent. Set to Manual to hold them in the queue below.</p>':
+      '<p class="muted sm" style="margin-bottom:12px">Manual mode — slips wait in the queue below until you press Print.</p>')+
+
+    '<section class="card">'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">'+
+    '<h2 style="margin:0">Pending slips <span class="count" style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;background:var(--accent);color:#fff;border-radius:11px;font-size:12px;font-weight:600;margin-left:6px">'+pending.length+'</span></h2>'+
+    (pending.length?'<button class="btn primary sm" data-act="kslip-print-all">Print all</button>':'')+
+    '</div>'+
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Kitchen</th><th>Table / Type</th><th>Items</th><th></th></tr></thead>'+
+    '<tbody>'+pendingRows+'</tbody></table></div></section>'+
+
+    '<section class="card mt">'+
+    '<h2>Recently printed</h2>'+
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Kitchen</th><th>Table / Type</th><th>Printed</th><th></th></tr></thead>'+
+    '<tbody>'+recentRows+'</tbody></table></div></section></div>';
+}
+
+/* ---- action handlers ---- */
+A['kslip-print']=d=>{
+  const s=byId(DB.kSlips||[],d.id); if(!s)return;
+  s.status='printed'; s.printedAt=now(); save(); render();
+  _printSlips([s]);
+};
+A['kslip-print-all']=()=>{
+  const pending=(DB.kSlips||[]).filter(s=>s.status==='pending');
+  if(!pending.length){toast('No pending slips','err');return}
+  const ts=now();
+  pending.forEach(s=>{s.status='printed';s.printedAt=ts});
+  save(); render();
+  _printSlips(pending);
+};
+A['kslip-cancel']=d=>{
+  const s=byId(DB.kSlips||[],d.id); if(!s)return;
+  s.status='cancelled'; save(); render();
+  toast('Slip cancelled');
+};
+A['kslip-reprint']=d=>{
+  const orig=byId(DB.kSlips||[],d.id); if(!orig)return;
+  const reprint=Object.assign({},orig,{id:uid('ks'),type:'reprint',status:'printed',printedAt:now()});
+  DB.kSlips.push(reprint); save(); render();
+  _printSlips([reprint]);
+};
+A['go-print-station']=()=>{location.hash='#/print-station'};
+
+/* ---- change handler ---- */
+C['kotAutoMode']=el=>{
+  DB.settings.kotAutoMode=el.checked; save();
+  toast(el.checked?'Auto-print enabled':'Manual mode — slips will queue here');
+};

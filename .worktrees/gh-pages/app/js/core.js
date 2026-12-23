@@ -126,6 +126,7 @@ function migrate(){ if(DB.settings&&!DB.settings.sellAlways){DB.settings.allowNe
   if(DB.settings.features.eInvoicing===undefined)DB.settings.features.eInvoicing=true;
   if(DB.settings.features.shiftManagement===undefined)DB.settings.features.shiftManagement=true;
   DB.kitchens=DB.kitchens||[];
+  DB.kSlips=DB.kSlips||[];
   DB.tables=DB.tables||[];
 }
 function audit(action,detail){
