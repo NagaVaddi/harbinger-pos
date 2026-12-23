@@ -44,7 +44,7 @@ function vRegister(){
   const canPay=R.cart.length>0;
   return '<div class="reg">'+
   '<header class="rh"><div class="rb"><svg class="mk" viewBox="0 0 144 127" aria-hidden="true"><use href="#mark"/></svg><strong>'+tr('Harbinger Register')+'</strong><span class="muted">'+esc(ct.name)+' · '+esc(ME.name)+'</span></div>'+
-  '<div class="ra">'+(bm('scanFirst')?'<button type="button" class="btn ghost sm" data-act="r-browse">'+(R.browse?tr('Scan items'):tr('Browse items'))+'</button>':'')+(bm('online')?'<button type="button" class="btn ghost sm" data-act="go-online">'+tr('Online')+' ('+newOnlineCount()+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-held">'+tr('Held')+' ('+DB.held.length+')</button>'+(bm('kitchen')?'<button type="button" class="btn ghost sm" data-act="r-tables">'+tr('Tables')+' ('+(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing').length+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-orders">'+tr('Orders')+'</button><button type="button" class="btn ghost sm" data-act="r-voucher">'+tr('Cash in/out')+'</button>'+
+  '<div class="ra">'+(bm('scanFirst')?'<button type="button" class="btn ghost sm" data-act="r-browse">'+(R.browse?tr('Scan items'):tr('Browse items'))+'</button>':'')+(bm('online')?'<button type="button" class="btn ghost sm" data-act="go-online">'+tr('Online')+' ('+newOnlineCount()+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-held">'+tr('Held')+' ('+DB.held.length+')</button>'+(bm('kitchen')?'<button type="button" class="btn ghost sm" data-act="r-tables">'+tr('Tables')+' ('+(DB.tabs||[]).filter(t=>t.status==='open'||t.status==='billing').length+')</button>':'')+'<button type="button" class="btn ghost sm" data-act="r-orders">'+tr('Orders')+'</button><button type="button" class="btn ghost sm" data-act="r-xreport">'+tr('X Report')+'</button><button type="button" class="btn ghost sm" data-act="r-voucher">'+tr('Cash in/out')+'</button>'+
   '<button type="button" class="btn ghost sm" data-act="r-close">'+tr('Close register')+'</button><button type="button" class="btn ghost sm" data-act="lang-toggle" aria-label="Language">'+(LANG==='ar'?'EN':'ع')+'</button><button type="button" class="btn ghost sm" data-act="r-exit">'+(can('dashboard')?tr('Console'):tr('Sign out'))+'</button></div></header>'+
   '<div class="rbody"><section class="rl"><div class="rs"><input id="rq" type="search" placeholder="'+esc(tr('Search item or scan barcode  (F2)'))+'" value="'+esc(R.q)+'" data-in="rq" autocomplete="off" aria-label="Search items or scan barcode"></div>'+
   '<div class="chips" role="tablist" aria-label="Categories">'+chips+'</div><div class="tiles" role="list">'+tiles+'</div></section>'+
@@ -415,6 +415,12 @@ setInterval(checkBusinessHours,60000);
 A['r-orders']=()=>{
   const s=curSession(), rows=DB.orders.filter(o=>o.sessionId===s.id).reverse();
   modal({title:'This session\'s orders',wide:true,body:tbl([{h:'#',r:r=>'<b>'+esc(r.no)+'</b>'},{h:'Time',r:r=>fmtDT(r.ts)},{h:'Total',cls:'r',r:r=>fmt(r.total)},{h:'Status',r:r=>badge(r.status,r.status==='completed'?'ok':'bad')},{h:'',cls:'r',r:r=>'<button type="button" class="btn ghost sm" data-act="order-view" data-id="'+r.id+'">Open</button>'}],rows,'No orders yet this session.'),actions:[{label:'Close'}]});
+};
+A['r-xreport']=()=>{
+  const s=curSession(); if(!s){toast('No open session','err');return}
+  const tmp=Object.assign({},s,{closedAt:now(),closedBy:ME&&ME.id});
+  modal({title:'X Report (live)',body:zReportHtml(tmp),
+    actions:[{label:'Print',cls:'primary',keep:true,fn:()=>{printHtml(zReportHtml(tmp));return false}},{label:'Close'}]});
 };
 A['r-voucher']=()=>{
   const s=curSession();

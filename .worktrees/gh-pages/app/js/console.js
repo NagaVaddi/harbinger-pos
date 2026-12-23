@@ -537,7 +537,11 @@ C.ordStatus=el=>{UIS.ordStatus=el.value;render()};
 A['orders-export']=()=>downloadCSV('orders',[['order','time','type','guest','cashier','subtotal','discount','vat','total','status','payments']].concat(DB.orders.map(o=>[o.no,new Date(o.ts).toISOString(),o.type,(byId(DB.customers,o.customerId)||{}).name||'',userName(o.userId),o.subtotal,o.discountTotal,o.vat,o.total,o.status,o.payments.map(p=>p.method+':'+p.amount).join(' ')])));
 A['order-view']=d=>{
   const o=byId(DB.orders,d.id), act=[];
-  if(o.status==='completed')act.push({label:'Refund…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-refund']({id:o.id});return false}});
+  act.push({label:'Reprint',cls:'ghost',keep:true,fn:()=>{printHtml(receiptHtml(o));return false}});
+  if(o.status==='completed'){
+    act.push({label:'Refund…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-refund']({id:o.id});return false}});
+    if(can('manager'))act.push({label:'Void items…',cls:'danger',keep:true,fn:()=>{closeModal();A['order-item-void']({id:o.id});return false}});
+  }
   showReceipt(o,act);
 };
 A['order-refund']=d=>{
@@ -558,6 +562,23 @@ A['order-refund']=d=>{
         audit('order.refund','#'+o.no+' '+money(o.total)+' — '+f.reason.trim()+' (approved by '+appr.username+')');save();toast('Order refunded');render();
       }}]});
   });
+};
+
+A['order-item-void']=d=>{
+  const o=byId(DB.orders,d.id);
+  if(o.status!=='completed'){toast('Can only void items on completed orders','err');return}
+  const rows=o.lines.map((l,i)=>'<label class="check-row"><input type="checkbox" name="void_'+i+'" value="1"> '+esc(l.name)+(l.qty>1?' ×'+l.qty:'')+' — '+money((l.price!=null?l.price:((DB.items.find(x=>x.id===l.itemId)||{}).price||0))*l.qty)+'</label>').join('');
+  modal({title:'Void items on #'+o.no,body:'<p class="muted">Select items to void. This reduces the order total and cannot be undone.</p>'+rows+field('Reason (required)','reason','',{af:1}),
+    actions:[{label:'Cancel'},{label:'Void selected',cls:'danger',fn:el=>{
+      const f=formData(el); if(!f.reason||!f.reason.trim()){toast('Reason is required','err');return false}
+      const idxs=o.lines.map((_,i)=>f['void_'+i]==='1'?i:-1).filter(i=>i>=0);
+      if(!idxs.length){toast('Select at least one item','err');return false}
+      let voided=0;
+      idxs.forEach(i=>{const l=o.lines[i]; voided=r2(voided+(l.price!=null?l.price:((DB.items.find(x=>x.id===l.itemId)||{}).price||0))*l.qty); l.voided=true;l.voidReason=f.reason.trim();});
+      o.total=r2(o.total-voided); o.subtotal=r2(o.subtotal-voided);
+      o.voidedAt=now();o.voidedBy=ME.id;
+      audit('order.void-items','#'+o.no+' voided '+voided+' — '+f.reason.trim());save();toast('Items voided');render();
+    }}]});
 };
 
 /* ================= Reports ================= */
