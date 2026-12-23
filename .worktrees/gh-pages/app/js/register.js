@@ -158,7 +158,7 @@ A['r-pts']=()=>{
 A['r-hold']=()=>{
   modal({title:'Hold ticket',body:field('Label (e.g. table 5, name)','label','',{af:1,max:30}),enter:el=>$('.btn.primary',el).click(),actions:[{label:'Cancel'},{label:'Hold',cls:'primary',fn:el=>{
     const label=formData(el).label.trim()||('Ticket '+(DB.held.length+1));
-    DB.held.push({id:uid('h'),ts:now(),label:label,user:ME.id,state:JSON.parse(JSON.stringify({cart:R.cart,type:R.type,table:R.table,customerId:R.customerId,code:R.code,manual:R.manual,redeem:R.redeem}))});
+    DB.held.push({id:uid('h'),ts:now(),label:label,user:ME.id,state:JSON.parse(JSON.stringify({cart:R.cart,type:R.type,table:R.table,customerId:R.customerId,code:R.code,manual:R.manual,redeem:R.redeem,_tabId:R._tabId||null}))});
     regReset();audit('ticket.hold',label);save();toast('Held: '+label);render();
   }}]});
 };
